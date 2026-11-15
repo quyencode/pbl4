@@ -422,7 +422,7 @@ export default function App() {
             <MetricCard icon="dust" label="PM10" value={formatNumber(latest?.pm10, 1)} unit="µg/m³" />
             <MetricCard icon="temp" label="Nhiệt độ" value={formatNumber(latest?.temperature, 1)} unit="°C" />
             <MetricCard icon="drop" label="Độ ẩm" value={formatNumber(latest?.humidity, 0)} unit="%" />
-            <MetricCard icon="co2" label="CO₂" value={formatNumber(latest?.co2, 0)} unit="ppm" note="mô phỏng" />
+            <MetricCard icon="co2" label="CO₂" value={formatNumber(latest?.co2, 0)} unit="ppm" />
             <MetricCard
               icon="pulse"
               label="Dự báo giờ tới"
