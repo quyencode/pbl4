@@ -1,5 +1,36 @@
 # PBL4 — Giám sát và Dự báo Chất lượng Không khí Thông minh
 
+# Trạng thái cuối kỳ (21/11/2026)
+
+> Tóm tắt nhanh cho người đọc lần đầu. Kế hoạch chi tiết theo tuần ở mục 4–13 bên dưới;
+> cách chạy hệ thống ở [`docs/LENH_CHAY.md`](docs/LENH_CHAY.md).
+
+**Hệ thống chạy được đầy đủ từ đầu đến cuối:** node ESP32 → MQTT (Mosquitto) → Backend FastAPI
+(InfluxDB + PostgreSQL) → AI dự báo LSTM → Web Dashboard React, cảnh báo ở cả node lẫn Dashboard.
+
+| Khối | Đã hoàn thành | Còn hạn chế |
+|---|---|---|
+| 📡 IoT (Đạt) | Node đo **PM2.5/PM10 (PMS5003), CO2 (cảm biến NDIR, từ 20/11), nhiệt độ/độ ẩm (DHT11)**; gửi 30 s/lần kèm giờ NTP `+07:00`; buffer 50 bản ghi gửi bù khi mất mạng; LCD 2 trang (AQI và CO2), 3 đèn, còi, nút tắt còi, cùng số AQI với Dashboard | DHT11 kém chính xác ở độ ẩm cao; chưa hiệu chuẩn với trạm chuẩn; còi chưa có giờ yên tĩnh ban đêm |
+| 🖥️ Backend (Bình) | Nhận MQTT, kiểm tra theo `iot/mqtt_data_contract.md`, lưu InfluxDB; ngưỡng, cảnh báo, dự báo trong PostgreSQL; 8 API REST + WebSocket `/ws/live`; tính AQI US EPA 2024 | Chưa có đăng nhập, broker chưa bật xác thực |
+| 🤖 AI (Lợi) | LSTM 5 đặc trưng dự báo PM2.5 24 giờ; tập test mô phỏng: MAE **5,67** (baseline 8,66); `predict.py` chạy tự động 15 phút/lần | Huấn luyện trên dữ liệu mô phỏng; trên dữ liệu thật 20–21/11 MAE **21,0**, kém baseline 11,8 (`ai/MODEL_CARD.md` mục 9) — cần thu dữ liệu thật nhiều ngày rồi huấn luyện lại |
+| 🎨 Dashboard (Quyến) | Số đo thời gian thực, vòng AQI kèm lời khuyên, biểu đồ thực tế nối dự báo 24 giờ, cấu hình ngưỡng, danh sách cảnh báo, âm thanh cảnh báo lặp 15 s có nút tắt | Chưa kiểm tra kỹ trên màn hình điện thoại |
+
+**Kết quả chạy thử với dữ liệu thật**
+
+| Lần chạy | Kết quả |
+|---|---|
+| 31/10 13:57 → 01/11 01:57 (12 giờ, CO2 còn mô phỏng) | 1.438/1.440 bản ghi (99,86%), 0 lần mất dữ liệu > 2 phút, gửi bù đủ 14 bản ghi khi mất broker |
+| 20/11 16:01 → 21/11 01:17 (9 giờ 15 phút, **CO2 thật**) | 1.112/1.112 bản ghi (100%), không bản ghi nào thiếu CO2; 26 lượt dự báo tự động |
+
+**Chưa làm trong kế hoạch:** mô hình CNN-LSTM (Task C7.1), kiểm tra độ trôi cảm biến (A7.1), thử tải nhiều node (B8.2),
+bug tracker riêng (D8.2), video demo.
+
+Tài liệu chính: báo cáo cuối kỳ (Word/PDF, nộp kèm mã nguồn) · [`iot/README.md`](iot/README.md) ·
+[`iot/mqtt_data_contract.md`](iot/mqtt_data_contract.md) · [`ai/MODEL_CARD.md`](ai/MODEL_CARD.md) ·
+[`docs/LENH_CHAY.md`](docs/LENH_CHAY.md) · [`docs/PHAN_CONG_CONG_VIEC.md`](docs/PHAN_CONG_CONG_VIEC.md)
+
+---
+
 # 1. Giới thiệu dự án
 
 Hệ thống IoT + AI khép kín: **Cảm biến → ESP32 → MQTT → Backend (InfluxDB/PostgreSQL) →
@@ -18,44 +49,64 @@ chủ một khối kỹ thuật từ đầu đến cuối (code → test → tí
 # 2. Cấu trúc thư mục dự án
 
 ```text
-pbl4-air-quality/
+pbl4/
+├── README.md                      # file này: trạng thái cuối kỳ + kế hoạch theo tuần
+├── docker-compose.yml             # Mosquitto (MQTT) + InfluxDB + PostgreSQL
+├── .env.example                   # mẫu biến môi trường, copy thành .env
+├── mosquitto/config/mosquitto.conf
+├── database/init_postgres.sql     # bảng devices, alert_configs, alert_events, forecast_runs, forecast_points
 │
-├── docker-compose.yml
-├── .env.example
-├── .gitignore
-├── README.md
-│
-├── iot/
-│   ├── mqtt_data_contract.md
+├── iot/                           # 📡 Đạt
+│   ├── README.md                  # nối dây, nạp firmware, đọc LCD/đèn/còi, lỗi thường gặp
+│   ├── mqtt_data_contract.md      # định dạng dữ liệu dùng chung giữa 4 khối
 │   └── esp32_sensor_node/
-│       └── esp32_sensor_node.ino
+│       ├── esp32_sensor_node.ino  # firmware ESP32 (PMS5003, CO2 NDIR, DHT11, LCD, đèn, còi)
+│       ├── wiring_diagram.md      # bảng nối chân
+│       ├── HUONG_DAN_CANH_BAO_VA_DONG_HOP.md
+│       ├── bo_tri_hop_node.png    # bố trí linh kiện trong hộp
+│       └── A3_TEST_LOG.md         # log kiểm thử Task A3.2
 │
-├── backend/
+├── backend/                       # 🖥️ Bình
 │   ├── requirements.txt
 │   └── app/
-│       ├── main.py
-│       ├── mqtt_subscriber.py
-│       └── schemas.py
+│       ├── main.py                # FastAPI: REST API + WebSocket /ws/live
+│       ├── mqtt_subscriber.py     # nhận MQTT, kiểm tra, ghi InfluxDB, phát hiện vượt ngưỡng
+│       ├── postgres_db.py         # ngưỡng, cảnh báo, dự báo trong PostgreSQL
+│       ├── aqi.py                 # tính AQI theo US EPA 2024
+│       └── schemas.py             # Pydantic models
 │
-├── ai/
+├── ai/                            # 🤖 Lợi
+│   ├── MODEL_CARD.md              # mô tả, kết quả và giới hạn của mô hình
 │   ├── requirements.txt
-│   ├── fetch_data.py
-│   ├── preprocess.py
-│   ├── train_model.py
-│   ├── predict.py
-│   ├── MODEL_CARD.md
-│   └── model/
+│   ├── generate_mock_data.py      # sinh dữ liệu mô phỏng 30 ngày để huấn luyện
+│   ├── publish_mock_to_mqtt.py    # giả lập node gửi MQTT khi chưa có node thật
+│   ├── fetch_data.py              # lấy dữ liệu từ GET /api/readings ra CSV
+│   ├── preprocess.py              # làm sạch, gộp theo giờ, chuẩn hoá, cắt cửa sổ
+│   ├── model.py, train_model.py   # dựng và huấn luyện LSTM / CNN-LSTM
+│   ├── predict.py                 # dự báo 24 giờ tới, gửi POST /api/forecasts
+│   ├── evaluate_real.py           # đánh giá trên dữ liệu thật theo cửa sổ 24+24 giờ
+│   ├── evaluate_co2_run.py        # số liệu và hình của lần chạy có CO2 thật (20–21/11)
+│   ├── check_quality.py, aqi.py
+│   ├── model/scaler.pkl           # bản sao scaler (predict.py dùng)
+│   ├── data/                      # mock_readings.csv, node-01_real.csv, node-01_co2real.csv, forecasts_co2real.csv
+│   └── results/co2_run_2026-11-20/
 │
-├── database/
-│   └── init_postgres.sql
+├── model/                         # mô hình đang dùng: lstm_model.keras + scaler.pkl
 │
-└── frontend/
-    ├── package.json
-    ├── index.html
-    └── src/
-        ├── main.jsx
-        ├── App.jsx
-        └── api.js
+├── frontend/                      # 🎨 Quyến
+│   ├── package.json, vite.config.js, index.html
+│   └── src/
+│       ├── main.jsx, App.jsx, App.css
+│       ├── api.js                 # gọi REST API + WebSocket
+│       ├── alertSound.js          # âm thanh cảnh báo (Web Audio)
+│       └── mockData.js            # dữ liệu mẫu khi Backend chưa chạy
+│
+├── scripts/install_predict_task.ps1   # cài Windows Scheduled Task chạy predict.py 15 phút/lần
+│
+└── docs/
+    ├── LENH_CHAY.md               # mọi lệnh cài đặt, chạy, kiểm tra, xuất dữ liệu
+    ├── PHAN_CONG_CONG_VIEC.md     # phân công và quy trình làm việc nhóm
+    └── HUONG_DAN_DOC.md           # thứ tự đọc tài liệu cho người mới
 ```
 
 ---
@@ -1220,10 +1271,10 @@ iot/esp32_sensor_node/HUONG_DAN_CANH_BAO_VA_DONG_HOP.md
 
 ### Việc cần làm
 
-- [ ] Nối mạch: LED xanh/vàng/đỏ → GPIO18/19/23; còi → GPIO27 **qua transistor**; nút → GPIO13 và GND
-- [ ] Nạp firmware mới có phần cảnh báo (điền lại Wi-Fi, IP broker trước khi nạp)
+- [x] Nối mạch: LED xanh/vàng/đỏ → GPIO18/19/23; còi → GPIO27 **qua transistor**; nút → GPIO13 và GND
+- [x] Nạp firmware mới có phần cảnh báo (điền lại Wi-Fi, IP broker trước khi nạp)
 - [x] Cập nhật `wiring_diagram.md` với các chân mới
-- [ ] Ngưỡng theo PM2.5 trung bình 2 phút (US EPA 2024, giống Backend):
+- [x] Ngưỡng theo PM2.5 trung bình 2 phút (US EPA 2024, giống Backend): *(sau đó đổi sang cảnh báo theo AQI của bản ghi gửi đi, xem `iot/README.md` mục 7)*
 
 | PM2.5 (µg/m³) | Đèn | Còi |
 |---|---|---|
@@ -1233,12 +1284,12 @@ iot/esp32_sensor_node/HUONG_DAN_CANH_BAO_VA_DONG_HOP.md
 | > 125.4 | Đỏ nháy | 3 tiếng, lặp lại mỗi 60 giây |
 | Cảm biến lỗi | Vàng nháy | Im |
 
-- [ ] Nút tắt tiếng: bấm → im 30 phút (LCD hiện `IM`), đèn vẫn chạy; ban đêm 22h–6h không kêu
+- [x] Nút tắt tiếng: bấm → im 30 phút (LCD hiện `IM`), đèn vẫn chạy; ban đêm 22h–6h không kêu *(sau đó đổi: bấm nút thì còi im tới khi mức xấu thêm, chưa có giờ yên tĩnh)*
 
 ### Kiểm tra
 
 - [ ] Cắm điện: sáng cả 3 đèn + kêu 1 tiếng (tự kiểm tra)
-- [ ] Đưa que nhang gần PMS5003: sau 1–2 phút đèn chuyển vàng → đỏ, còi kêu; Serial in `Mức cảnh báo: ...`
+- [x] Đưa que nhang gần PMS5003: sau 1–2 phút đèn chuyển vàng → đỏ, còi kêu; Serial in `Mức cảnh báo: ...` *(đã thử bằng que nhang; với firmware hiện tại đèn đổi trong vòng 30 giây, Serial in `Báo cáo: ...`)*
 - [ ] Bấm nút: còi im, LCD hiện `IM`, đèn đỏ vẫn sáng
 - [ ] Tắt Wi-Fi/broker: đèn và còi vẫn chạy, node không bị treo
 - [ ] Quay video demo (đèn đỏ + còi kêu) làm minh chứng
@@ -1249,8 +1300,8 @@ iot/esp32_sensor_node/HUONG_DAN_CANH_BAO_VA_DONG_HOP.md
 
 ### Việc cần làm
 
-- [ ] Mua hộp nhựa điện tử khoảng 150 × 100 × 70 mm, board đục lỗ hoặc breadboard mini, dây ngắn
-- [ ] Bố trí theo hình `bo_tri_hop_node.png`:
+- [x] Mua hộp nhựa điện tử khoảng 150 × 100 × 70 mm, board đục lỗ hoặc breadboard mini, dây ngắn *(dùng hộp carton tự khoét lỗ)*
+- [x] Bố trí theo hình `bo_tri_hop_node.png`:
   - Nắp: ô khoét LCD, 3 đèn, còi, nút tắt tiếng, nhãn "PBL4 · Node 01"
   - Thành hộp: khoét lưới lỗ **đúng cửa hút và cửa xả của PMS5003**, cảm biến áp sát vào
   - DHT11 cạnh lỗ thoáng, **xa ESP32** (tránh nhiệt); cổng USB đưa ra ngoài
@@ -1321,7 +1372,7 @@ run_once()
 
 ### Việc cần làm
 
-- [x] Lấy dữ liệu gần nhất, chạy mô hình, gửi `POST /api/forecasts` (bản hiện tại dùng mô hình đơn biến `ai/data/lstm_model.keras`, dự báo lặp 24 bước)
+- [x] Lấy dữ liệu gần nhất, chạy mô hình, gửi `POST /api/forecasts` (bản đầu dùng mô hình đơn biến, dự báo lặp 24 bước; nay đã thay bằng LSTM 5 đặc trưng `model/lstm_model.keras`, dự báo thẳng 24 giờ)
 - [x] Chuyển sang mô hình **5 đặc trưng** đã đánh giá (`model/lstm_model.keras`, đầu vào 24 × 5, ra thẳng 24 giờ) để số liệu trong báo cáo khớp với mô hình đang chạy
 - [x] `train_model.py` lưu `scaler.pkl` cùng mô hình; `predict.py` nạp đúng scaler đó thay vì fit lại
 
@@ -1341,7 +1392,7 @@ run_once()
 
 ### Kiểm tra
 
-- [ ] Chạy 24 lần liên tiếp không crash, không rò rỉ bộ nhớ
+- [x] Chạy 24 lần liên tiếp không crash, không rò rỉ bộ nhớ *(20–21/11: 26 lượt tự động liên tiếp, lượt nào cũng lưu được dự báo)*
 
 ---
 
@@ -1535,7 +1586,7 @@ ai/MODEL_CARD.md
 
 ### Kiểm tra
 
-- [ ] Đổi ngưỡng trên UI, load lại trang vẫn giữ đúng giá trị đã lưu
+- [x] Đổi ngưỡng trên UI, load lại trang vẫn giữ đúng giá trị đã lưu
 
 ---
 
@@ -1548,7 +1599,7 @@ ai/MODEL_CARD.md
 
 ### Kiểm tra
 
-- [ ] Hạ ngưỡng test → banner cảnh báo xuất hiện đúng, không lặp lại nhiều lần không cần thiết
+- [x] Hạ ngưỡng test → banner cảnh báo xuất hiện đúng, không lặp lại nhiều lần không cần thiết
 
 ---
 
@@ -1563,10 +1614,10 @@ ai/MODEL_CARD.md
 
 ## Lợi
 - [ ] Có mô hình v2, đã so sánh và chọn mô hình chính thức
-- [ ] Model Card hoàn chỉnh với số liệu thật
+- [x] Model Card hoàn chỉnh với số liệu thật
 
 ## Quyến
-- [ ] UI cấu hình ngưỡng hoạt động đầy đủ
+- [x] UI cấu hình ngưỡng hoạt động đầy đủ
 - [x] Thông báo cảnh báo hiển thị đúng lúc
 
 ```text
@@ -1598,13 +1649,13 @@ tests/e2e_checklist.md   (mới tạo)
 
 ### Việc cần làm
 
-- [ ] Liệt kê kịch bản: node mất mạng → phục hồi → dữ liệu đủ trên dashboard
-- [ ] Liệt kê kịch bản: AQI vượt ngưỡng → cảnh báo hiển thị đúng
-- [ ] Liệt kê kịch bản: chưa có dự báo → dashboard không lỗi
+- [x] Liệt kê kịch bản: node mất mạng → phục hồi → dữ liệu đủ trên dashboard
+- [x] Liệt kê kịch bản: AQI vượt ngưỡng → cảnh báo hiển thị đúng
+- [x] Liệt kê kịch bản: chưa có dự báo → dashboard không lỗi
 
 ### Kiểm tra
 
-- [ ] Mỗi kịch bản có bước thực hiện rõ ràng và kết quả mong đợi
+- [x] Mỗi kịch bản có bước thực hiện rõ ràng và kết quả mong đợi *(bảng kiểm thử trong báo cáo, mục 4.3.9)*
 
 ---
 
@@ -1639,11 +1690,11 @@ tests/e2e_checklist.md   (mới tạo)
 
 ### Việc cần làm
 
-- [ ] Phối hợp với Quyến chạy lại kịch bản mất mạng trong test case D8.1
+- [x] Phối hợp với Quyến chạy lại kịch bản mất mạng trong test case D8.1
 
 ### Kiểm tra
 
-- [ ] Kết quả khớp với "kết quả mong đợi" đã viết ở Task D8.1
+- [x] Kết quả khớp với "kết quả mong đợi" đã viết ở Task D8.1 *(31/10: giữ 14 bản ghi, gửi bù đủ và đúng thời điểm)*
 
 ---
 
@@ -1680,11 +1731,11 @@ tests/e2e_checklist.md   (mới tạo)
 
 ### Việc cần làm
 
-- [ ] Xử lý các trường hợp dữ liệu thiếu/lệch định dạng được phát hiện khi test tích hợp
+- [x] Xử lý các trường hợp dữ liệu thiếu/lệch định dạng được phát hiện khi test tích hợp
 
 ### Kiểm tra
 
-- [ ] Pipeline không crash khi API trả về dữ liệu rỗng hoặc thiếu cột
+- [x] Pipeline không crash khi API trả về dữ liệu rỗng hoặc thiếu cột
 
 ---
 
@@ -1692,12 +1743,12 @@ tests/e2e_checklist.md   (mới tạo)
 
 ### Việc cần làm
 
-- [ ] Thêm xử lý khi dữ liệu không đủ `WINDOW_SIZE` (đã có `TODO`, hoàn thiện thật)
-- [ ] Thêm log rõ ràng khi bỏ qua một lần chạy dự báo
+- [x] Thêm xử lý khi dữ liệu không đủ `WINDOW_SIZE` (đã có `TODO`, hoàn thiện thật)
+- [x] Thêm log rõ ràng khi bỏ qua một lần chạy dự báo
 
 ### Kiểm tra
 
-- [ ] Chạy với node vừa mới bật (ít dữ liệu) không làm sập service
+- [x] Chạy với node vừa mới bật (ít dữ liệu) không làm sập service
 
 ---
 
@@ -1729,7 +1780,7 @@ week8-done
 
 ### Việc cần làm
 
-- [ ] Hoàn thiện `iot/README.md`
+- [x] Hoàn thiện `iot/README.md`
 - [ ] Chụp ảnh/quay video node hoạt động thực tế
 
 ### Kiểm tra
@@ -1742,8 +1793,8 @@ week8-done
 
 ### Việc cần làm
 
-- [ ] Xoá code test/debug không cần thiết
-- [ ] Viết comment rõ ràng cho từng hàm chính
+- [x] Xoá code test/debug không cần thiết
+- [x] Viết comment rõ ràng cho từng hàm chính
 
 ### Kiểm tra
 
@@ -1798,12 +1849,12 @@ ai/MODEL_CARD.md
 
 ### Việc cần làm
 
-- [ ] Vẽ biểu đồ so sánh thực tế vs dự báo trên tập test (matplotlib)
-- [ ] Chèn biểu đồ vào Model Card hoặc thư mục báo cáo
+- [x] Vẽ biểu đồ so sánh thực tế vs dự báo trên tập test (matplotlib)
+- [x] Chèn biểu đồ vào Model Card hoặc thư mục báo cáo *(báo cáo mục 4.3.6 và 4.3.8; `ai/results/co2_run_2026-11-20/`)*
 
 ### Kiểm tra
 
-- [ ] Biểu đồ thể hiện rõ xu hướng, có chú thích trục và đơn vị
+- [x] Biểu đồ thể hiện rõ xu hướng, có chú thích trục và đơn vị
 
 ---
 
@@ -1811,7 +1862,7 @@ ai/MODEL_CARD.md
 
 ### Việc cần làm
 
-- [ ] Xoá code thử nghiệm không dùng tới trong `ai/*.py`
+- [x] Xoá code thử nghiệm không dùng tới trong `ai/*.py` *(đã xoá `ai/src/experiments/` và mô hình đơn biến cũ `ai/data/lstm_model.keras`)*
 - [ ] Thống nhất docstring ngắn gọn cho từng hàm
 
 ### Kiểm tra
@@ -1858,13 +1909,13 @@ frontend/src/App.jsx
 
 ## Đạt
 - [ ] Tài liệu + minh chứng thực tế đầy đủ
-- [ ] Code firmware sạch, có comment
+- [x] Code firmware sạch, có comment
 
 ## Bình
 - [ ] Logging đầy đủ, tài liệu API rõ ràng
 
 ## Lợi
-- [ ] Model Card hoàn chỉnh với biểu đồ minh hoạ
+- [x] Model Card hoàn chỉnh với biểu đồ minh hoạ
 - [ ] Code AI sạch, chạy lại toàn pipeline không lỗi
 
 ## Quyến
@@ -1901,12 +1952,12 @@ Tập dượt bảo vệ
 
 - [ ] Rà soát lại `PHAN_TICH_DU_AN_PBL4.docx` với số liệu thật đã có (thay các mục "minh hoạ" bằng số liệu thực nếu có)
 - [ ] Cập nhật `pbl4.pptx` nếu có thay đổi lớn so với thiết kế ban đầu
-- [ ] Mỗi người viết phần mình phụ trách, 1 người tổng hợp cuối cùng (đề xuất: Quyến)
+- [x] Mỗi người viết phần mình phụ trách, 1 người tổng hợp cuối cùng (đề xuất: Quyến)
 
 ### Kiểm tra
 
 - [ ] Không còn phần "TODO"/"..." chưa điền trong báo cáo
-- [ ] Số liệu trong báo cáo khớp với số liệu thật đo được (không copy nguyên số liệu minh hoạ ban đầu)
+- [x] Số liệu trong báo cáo khớp với số liệu thật đo được (không copy nguyên số liệu minh hoạ ban đầu)
 
 ---
 
@@ -1939,7 +1990,7 @@ Tập dượt bảo vệ
 
 # 13.2. ✅ CHECKPOINT CUỐI TUẦN 10 — FINAL
 
-- [ ] Báo cáo Word hoàn chỉnh
+- [x] Báo cáo Word hoàn chỉnh
 - [ ] Slide hoàn chỉnh
 - [ ] Video/ảnh demo hệ thống thật
 - [ ] Toàn bộ code đã merge vào `main`, tag `release-candidate`
