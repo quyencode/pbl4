@@ -1,22 +1,25 @@
 /*
   PBL4 - Node cảm biến chất lượng không khí (ESP32)
-  Đọc: PM2.5/PM10 (PMS5003 thật), CO2 (mô phỏng), DHT11 (thật)
-  Hiển thị lên LCD I2C 1602: AQI và tên mức tính giống hệt Backend/Dashboard (US EPA 2024)
+  Đọc: PM2.5/PM10 (PMS5003 thật), CO2 (cảm biến CO2 UART thật), DHT11 (thật)
+  LCD hiện luân phiên 2 trang: AQI/PM2.5/nhiệt độ/độ ẩm và CO2/PM10
+  Đèn LED, còi và màn hình LCD đều hoạt động theo CÙNG MỘT chỉ số AQI
+  (US EPA 2024, tính giống hệt Backend/Dashboard, từ bản ghi vừa gửi lên server)
   Gửi dữ liệu qua MQTT theo định dạng trong iot/mqtt_data_contract.md
 
   Thư viện cần cài:
     - PubSubClient, ArduinoJson, DHT sensor library, Adafruit Unified Sensor
-    - PMS (Mariusz Kacki), MHZ19
+    - PMS (Mariusz Kacki)
     - LiquidCrystal I2C
 
   Chân cắm:
     - PMS5003 : TX của PMS -> GPIO16 (RX ESP32), RX của PMS -> GPIO17 (TX ESP32), cấp 5V
-    - MH-Z19B : RX=25, TX=26 (UART2) - chưa có cảm biến, CO2 đang mô phỏng
+    - Cảm biến CO2 (board CO2-C8): TX của cảm biến -> GPIO25 (RX ESP32), RX của cảm biến -> GPIO26 (TX ESP32), cấp 5V (UART2)
+      Cảm biến tự gửi khung 16 byte bắt đầu bằng 0x42 0x4D (giống họ SC8), ppm nằm ở byte 6-7
     - DHT11   : DATA=GPIO4
     - LCD I2C : SDA=GPIO21, SCL=GPIO22
     - Cảnh báo: LED xanh=GPIO18, LED vàng=GPIO19, LED đỏ=GPIO23 (mỗi LED qua điện trở 220 ohm)
                 Còi active 5V=GPIO27 qua transistor NPN S8050/2N2222 (điện trở 1k vào chân B)
-                Nút tắt tiếng=GPIO13 (một chân vào GPIO13, chân kia vào GND)
+                Nút tắt còi=GPIO13 (một chân vào GPIO13, chân kia vào GND)
 */
 
 #include <WiFi.h>
@@ -24,7 +27,6 @@
 #include <ArduinoJson.h>
 #include <DHT.h>
 #include <PMS.h>
-#include <MHZ19.h>
 #include <time.h>
 #include <Wire.h>
 #include <LiquidCrystal_I2C.h>
@@ -35,7 +37,7 @@ const char* WIFI_SSID        = "Imou-B97E14";          // <-- điền tên Wi-Fi
 const char* WIFI_PASSWORD    = "Kd6dG464";     // <-- điền mật khẩu Wi-Fi (KHÔNG commit giá trị thật lên GitHub)
 const char* MQTT_BROKER      = "192.168.10.4";      // <-- IP máy chạy Docker/Mosquitto (máy Quyến), xem bằng ipconfig
 const int   MQTT_PORT        = 1883;
-const unsigned long READ_INTERVAL_MS = 10000;   // đọc cảm biến mỗi 10s (mỗi lần gửi luôn có số mới)
+const unsigned long READ_INTERVAL_MS = 10000;   // đọc cảm biến mỗi 10s
 const unsigned long SEND_INTERVAL_MS = 30000;   // gửi lên server mỗi 30s (chế độ demo; chạy lâu dài nên để 300000 = 5 phút)
 const unsigned long PMS_TIMEOUT_MS   = 10000;   // quá 10s không nhận frame PMS -> coi như lỗi
 const unsigned long WIFI_RETRY_MS    = 30000;   // mất Wi-Fi: thử lại mỗi 30s (không chặn đèn/còi)
@@ -52,7 +54,6 @@ HardwareSerial CO2Serial(2);
 PMS pms(PMSSerial);
 PMS::DATA pmsData;
 
-MHZ19 mhz;
 
 // ====== LCD I2C ======
 LiquidCrystal_I2C lcd(0x27, 16, 2);  // Đổi 0x27 thành 0x3F nếu màn không hiện chữ
@@ -76,9 +77,11 @@ float latestPM25 = NAN, latestPM10 = NAN;
 int   latestCO2  = -1;
 float latestTemp = NAN, latestHumidity = NAN;
 
-// Bản ghi vừa gửi lên server - Dashboard hiển thị đúng bản ghi này, nên LCD cũng hiện theo nó
+// Bản ghi vừa gửi lên server - Dashboard hiển thị đúng bản ghi này,
+// nên LCD, đèn và còi cũng dựa theo nó
 bool  hasSent  = false;
 float sentPM25 = NAN, sentPM10 = NAN, sentTemp = NAN, sentHumidity = NAN;
+int   sentCO2 = -1;
 
 // ====== PMS5003 ======
 unsigned long lastPMSFrame = 0;   // thời điểm nhận frame hợp lệ gần nhất
@@ -165,17 +168,43 @@ void reconnectMQTT() {
   }
 }
 
-// ====== MÔ PHỎNG CO2 (chưa có MH-Z19B) ======
-int simulateCO2() {
-  static unsigned long startTime = 0;
-  if (startTime == 0) startTime = millis();
-  float t = (millis() - startTime) / 1000.0 / 60.0;
-  float base = 600 + 400 * sin(t * 2 * PI / 60);
-  int noise = random(-50, 50);
-  int co2 = (int)(base + noise);
-  if (co2 < 380) co2 = 380;
-  if (co2 > 2000) co2 = 2000;
-  return co2;
+// ====== ĐỌC CO2 TỪ CẢM BIẾN UART (khung 0x42 0x4D) ======
+// Cảm biến tự gửi mỗi ~1 giây một khung 16 byte, không cần gửi lệnh:
+//   byte 0-1 : 0x42 0x4D (đầu khung)
+//   byte 6-7 : nồng độ CO2 (ppm), byte cao trước
+//   byte 8-9 : nhiệt độ cảm biến (Kelvin)
+// Cảm biến cần làm nóng sau khi cấp nguồn, đang đặt 30 giây (CO2_WARMUP_MS = 0 để bỏ qua).
+const unsigned long CO2_WARMUP_MS = 30000UL;   // 30 giây
+const unsigned long CO2_TIMEOUT_MS = 5000UL;   // quá 5s không có khung hợp lệ -> coi như lỗi
+
+byte co2Frame[16];
+int  co2Idx = 0;
+int  co2Value = -1;
+unsigned long lastCO2Frame = 0;
+
+// Gọi liên tục trong loop để gom từng byte thành khung
+void pollCO2() {
+  while (CO2Serial.available()) {
+    byte b = CO2Serial.read();
+    if (co2Idx == 0 && b != 0x42) continue;                       // chưa thấy đầu khung
+    if (co2Idx == 1 && b != 0x4D) { if (b != 0x42) co2Idx = 0; continue; }
+    co2Frame[co2Idx++] = b;
+    if (co2Idx == 16) {
+      co2Idx = 0;
+      int ppm = co2Frame[6] * 256 + co2Frame[7];
+      if (ppm >= 300 && ppm <= 10000) {                           // dải hợp lý, loại khung nhiễu
+        co2Value = ppm;
+        lastCO2Frame = millis();
+      }
+    }
+  }
+}
+
+// Trả -1 nếu đang làm nóng hoặc không nhận được khung hợp lệ
+int readCO2() {
+  if (millis() < CO2_WARMUP_MS) return -1;
+  if (lastCO2Frame == 0 || millis() - lastCO2Frame > CO2_TIMEOUT_MS) return -1;
+  return co2Value;
 }
 
 // ====== ĐỌC PMS5003 (gọi liên tục trong loop) ======
@@ -189,7 +218,11 @@ void pollPMS() {
 
 // ====== ĐỌC CÁC CẢM BIẾN CÒN LẠI ======
 void readAllSensors() {
-  latestCO2 = simulateCO2();
+  latestCO2 = readCO2();
+  if (latestCO2 < 0) {
+    if (millis() < CO2_WARMUP_MS) Serial.println("CO2: cảm biến đang làm nóng (30 giây), chưa có số đo");
+    else Serial.println("!!! Không nhận được dữ liệu từ cảm biến CO2 - kiểm tra dây TX (GPIO25) và nguồn 5V !!!");
+  }
 
   float t = dht.readTemperature();
   float h = dht.readHumidity();
@@ -255,40 +288,37 @@ const char* aqiLabel(int aqi) {
   return "NGUY HAI";
 }
 
-// ====== CẢNH BÁO ĐÈN + CÒI ======
-// Ngưỡng theo PM2.5 (US EPA 2024, cùng bảng với Backend):
-//   <= 35.4   : xanh     (Tốt / Trung bình)       - còi im
-//   35.5-55.4 : vàng     (Kém, nhóm nhạy cảm)     - kêu 5 tiếng khi vừa chuyển sang
-//   55.5-125.4: đỏ       (Xấu)                    - kêu 7 tiếng khi vừa chuyển sang
-//   > 125.4   : đỏ nháy  (Rất xấu / Nguy hại)     - kêu 10 tiếng, lặp lại mỗi 60s
-// Cứ 2 phút báo cáo 1 lần (Serial + LCD + còi nếu mức từ vàng trở lên).
-// Dùng trung bình trượt 2 phút để đèn không chớp theo nhiễu, có trễ 2 ug/m3 khi hạ mức.
+// ====== CẢNH BÁO ĐÈN + CÒI + LCD THEO AQI ======
+// Cả ba cùng dùng AQI của bản ghi vừa gửi lên server (giống Dashboard):
+//   AQI <= 100  : xanh     (Tốt / Trung bình)       - còi im
+//   AQI 101-150 : vàng     (Kém)                    - còi kêu CHẬM, tiếng DÀI  (0.6s kêu / 0.6s nghỉ)
+//   AQI 151-200 : đỏ       (Xấu)                    - còi kêu NHANH, tiếng NGẮN (0.2s kêu / 0.2s nghỉ)
+//   AQI > 200   : đỏ nháy  (Rất xấu / Nguy hại)     - còi kêu rất nhanh        (0.1s kêu / 0.1s nghỉ)
+// Còi kêu LIÊN TỤC cho đến khi bấm nút. Sau khi bấm, còi im cho tới khi mức xấu thêm
+// (vd vàng -> đỏ) hoặc không khí về mức xanh rồi xấu lại.
+// Cứ 2 phút báo cáo 1 lần (Serial + LCD, không kêu còi).
+// Có trễ 5 điểm AQI khi hạ mức để đèn không chớp quanh ranh giới.
 #define LED_GREEN   18
 #define LED_YELLOW  19
 #define LED_RED     23
 #define BUZZER_PIN  27
 #define BTN_MUTE    13
 
-const int   AVG_SAMPLES   = 12;                       // 12 lần đọc x 10s = 2 phút
-const float HYSTERESIS    = 2.0;                      // phải giảm thêm 2 ug/m3 dưới ngưỡng mới hạ mức
-const float LEVEL_UPPER[] = {35.4, 55.4, 125.4};      // ranh giới giữa các mức 0|1|2|3
-const unsigned long MUTE_MS          = 30UL * 60 * 1000;   // bấm nút: im 30 phút
-const unsigned long SEVERE_REPEAT_MS = 60000;
-const unsigned long REPORT_MS        = 120000UL;           // báo cáo định kỳ mỗi 2 phút
-const int   QUIET_FROM_HOUR = 22, QUIET_TO_HOUR = 6;       // ban đêm chỉ bật đèn, không kêu
+const int   HYSTERESIS_AQI = 5;                       // phải giảm thêm 5 điểm AQI dưới ngưỡng mới hạ mức
+const int   AQI_UPPER[]    = {100, 150, 200};         // ranh giới giữa các mức 0|1|2|3
+const unsigned long BEEP_ON_MS[]  = {0, 600, 200, 100};   // thời gian kêu của từng mức (vàng dài nhất)
+const unsigned long BEEP_OFF_MS[] = {0, 600, 200, 100};   // thời gian nghỉ của từng mức (vàng chậm nhất)
+const unsigned long REPORT_MS     = 120000UL;             // báo cáo định kỳ mỗi 2 phút
 
-float pmHistory[AVG_SAMPLES];
-int   pmCount = 0, pmIndex = 0;
 int   alertLevel = -1;                                // -1: chưa có số đo / cảm biến lỗi
-unsigned long muteUntil = 0, lastSevereBeep = 0;
-int   beepsLeft = 0;
+bool  alarmAcked = false;                             // true: đã bấm nút, còi im
 bool  buzzerOn = false;
 unsigned long buzzerToggleAt = 0;
 bool  btnPrev = HIGH;
 unsigned long btnChangedAt = 0;
 unsigned long lcdHoldUntil = 0;                       // giữ màn hình báo cáo 2 phút đến thời điểm này
 
-const char* LEVEL_NAME[] = {"XANH", "VANG", "DO", "DO NHAY"};  // tên mức của ĐÈN (TB 2 phút), in ra Serial
+const char* LEVEL_NAME[] = {"XANH", "VANG", "DO", "DO NHAY"};  // tên mức của ĐÈN, in ra Serial
 
 void alarmSetup() {
   pinMode(LED_GREEN, OUTPUT);
@@ -302,105 +332,62 @@ void alarmSetup() {
   digitalWrite(LED_GREEN, LOW); digitalWrite(LED_YELLOW, LOW); digitalWrite(LED_RED, LOW);
 }
 
-bool isQuietHours() {
-  struct tm t;
-  if (!getLocalTime(&t, 0)) return false;             // chưa có giờ thật thì không áp dụng
-  return t.tm_hour >= QUIET_FROM_HOUR || t.tm_hour < QUIET_TO_HOUR;
-}
-
-// Số tiếng còi khi CHUYỂN LÊN từng mức: vàng=5, đỏ=7, đỏ nháy=10
-int beepsForLevel(int level) {
-  switch (level) {
-    case 1: return 5;
-    case 2: return 7;
-    case 3: return 10;
-    default: return 0;
-  }
-}
-
-void beep(int times) {
-  if (millis() < muteUntil || isQuietHours()) return;
-  beepsLeft = times;
-  buzzerOn = false;
-  buzzerToggleAt = millis();
-}
-
-float averagePM25() {
-  if (pmCount == 0) return NAN;
-  float sum = 0;
-  for (int i = 0; i < pmCount; i++) sum += pmHistory[i];
-  return sum / pmCount;
-}
-
-int levelFor(float pm, int current) {
+// Đổi AQI thành mức đèn/còi 0..3, có trễ khi hạ mức
+int levelForAqi(int aqi, int current) {
   int lv = 0;
-  while (lv < 3 && pm > LEVEL_UPPER[lv]) lv++;
-  // Trễ khi hạ mức: chỉ hạ khi đã thấp hơn ranh giới của mức hiện tại 2 ug/m3
-  if (current > 0 && lv < current && pm > LEVEL_UPPER[current - 1] - HYSTERESIS) return current;
+  while (lv < 3 && aqi > AQI_UPPER[lv]) lv++;
+  if (current > 0 && lv < current && aqi > AQI_UPPER[current - 1] - HYSTERESIS_AQI) return current;
   return lv;
 }
 
-// Báo cáo định kỳ mỗi 2 phút: in Serial + hiện LCD (còi do hàm gọi quyết định)
+// Báo cáo định kỳ mỗi 2 phút: in Serial + hiện LCD
 void reportLevel(int level) {
-  float avg = averagePM25();
-  int avgAqi = pm25ToAQI(avg);
-  Serial.printf("Mức cảnh báo: đèn %s (PM2.5 TB 2 phút = %.1f, AQI %d %s)\n",
-                LEVEL_NAME[level], avg, avgAqi, aqiLabel(avgAqi));
+  int aqi = pm25ToAQI(sentPM25);
+  Serial.printf("Báo cáo: AQI %d (%s), đèn %s, PM2.5 = %.1f\n",
+                aqi, aqiLabel(aqi), LEVEL_NAME[level], sentPM25);
 
   // LCD: hiện báo cáo ngay, lần cập nhật 10s kế tiếp sẽ trả về màn hình thường
   char l0[17], l1[17];
-  snprintf(l0, sizeof(l0), "TB2P:%-11s", aqiLabel(avgAqi));
-  snprintf(l1, sizeof(l1), "AQI%-3d PM %-6.1f", avgAqi, avg);
+  snprintf(l0, sizeof(l0), "AQI:%-3d %-8s", aqi, aqiLabel(aqi));
+  snprintf(l1, sizeof(l1), "DEN:%-7sPM%-3.0f", LEVEL_NAME[level], sentPM25);
   lcd.setCursor(0, 0); lcd.print(l0);
   lcd.setCursor(0, 1); lcd.print(l1);
   lcdHoldUntil = millis() + 9000;   // giữ ~9s, lần đọc 10s kế tiếp mới về màn thường
 }
 
-// Gọi sau mỗi lần đọc cảm biến (10s)
+// Gọi mỗi lần gửi bản ghi lên server (sau khi đã cập nhật sentPM25)
 void updateAlertLevel() {
-  if (isnan(latestPM25)) {                 // cảm biến lỗi: xoá lịch sử, chuyển sang trạng thái lỗi
-    pmCount = 0; pmIndex = 0; alertLevel = -1;
+  int aqi = pm25ToAQI(sentPM25);
+  if (aqi < 0) {                           // cảm biến lỗi: chuyển sang trạng thái lỗi
+    alertLevel = -1;
     return;
   }
-  pmHistory[pmIndex] = latestPM25;
-  pmIndex = (pmIndex + 1) % AVG_SAMPLES;
-  if (pmCount < AVG_SAMPLES) pmCount++;
 
-  int newLevel = levelFor(averagePM25(), alertLevel < 0 ? 0 : alertLevel);
-  if (alertLevel >= 0 && newLevel > alertLevel) {     // chỉ kêu khi chất lượng xấu đi
-    beep(beepsForLevel(newLevel));
-    if (newLevel == 3) lastSevereBeep = millis();
-  }
-  if (alertLevel < 0 && newLevel >= 2) {             // vừa có số đo đã ở mức đỏ trở lên
-    beep(7);
-    lastSevereBeep = millis();
-  }
+  int newLevel = levelForAqi(aqi, alertLevel < 0 ? 0 : alertLevel);
+  // Bật lại còi khi mức xấu thêm, hoặc khi không khí đã về xanh
+  if (newLevel == 0 || newLevel > alertLevel) alarmAcked = false;
 
   static unsigned long lastReport = 0;
   bool changed = (newLevel != alertLevel);
+  alertLevel = newLevel;
   if (changed || millis() - lastReport >= REPORT_MS) {   // đổi mức thì báo ngay, còn lại 2 phút báo 1 lần
     lastReport = millis();
     reportLevel(newLevel);
-    if (!changed && newLevel >= 1) {                     // đến hạn 2 phút mà mức không đổi: còi kêu theo mức
-      beep(beepsForLevel(newLevel));
-      if (newLevel == 3) lastSevereBeep = millis();      // tránh kêu đúp với lần nhắc 60s
-    }
   }
-  alertLevel = newLevel;
 }
 
-// Gọi liên tục trong loop: điều khiển đèn, còi, nút tắt tiếng (không dùng delay)
+// Gọi liên tục trong loop: điều khiển đèn, còi, nút bấm (không dùng delay)
 void alarmLoop() {
   unsigned long now = millis();
 
-  // Nút tắt tiếng (chống dội 50ms): bấm -> im 30 phút; đang im mà bấm -> bật lại
+  // Nút bấm (chống dội 50ms): bấm -> tắt còi của cảnh báo hiện tại
   bool btn = digitalRead(BTN_MUTE);
   if (btn != btnPrev && now - btnChangedAt > 50) {
     btnChangedAt = now;
     btnPrev = btn;
     if (btn == LOW) {
-      if (now < muteUntil) { muteUntil = 0; Serial.println("Bật lại còi"); }
-      else { muteUntil = now + MUTE_MS; beepsLeft = 0; Serial.println("Tắt tiếng 30 phút"); }
+      if (alertLevel >= 1 && !alarmAcked) { alarmAcked = true; Serial.println("Đã bấm nút: tắt còi"); }
+      else Serial.println("Đã bấm nút (không có còi đang kêu)");
     }
   }
 
@@ -410,49 +397,60 @@ void alarmLoop() {
   digitalWrite(LED_YELLOW, alertLevel == 1 || (alertLevel < 0 && blink));
   digitalWrite(LED_RED,    alertLevel == 2 || (alertLevel == 3 && blink));
 
-  // Mức rất xấu: nhắc lại mỗi 60s (10 tiếng)
-  if (alertLevel == 3 && now - lastSevereBeep >= SEVERE_REPEAT_MS) {
-    lastSevereBeep = now;
-    beep(10);
-  }
-
-  // Còi: mỗi tiếng kêu 150ms, nghỉ 150ms
-  if (beepsLeft > 0 && (long)(now - buzzerToggleAt) >= 0) {
+  // Còi: kêu liên tục từ mức vàng trở lên, cho tới khi bấm nút
+  bool sounding = (alertLevel >= 1 && !alarmAcked);
+  if (!sounding) {
+    if (buzzerOn) { buzzerOn = false; digitalWrite(BUZZER_PIN, LOW); }
+  } else if ((long)(now - buzzerToggleAt) >= 0) {
     buzzerOn = !buzzerOn;
     digitalWrite(BUZZER_PIN, buzzerOn ? HIGH : LOW);
-    if (!buzzerOn) beepsLeft--;
-    buzzerToggleAt = now + 150;
-  }
-  if (beepsLeft == 0 && buzzerOn) {
-    buzzerOn = false;
-    digitalWrite(BUZZER_PIN, LOW);
+    buzzerToggleAt = now + (buzzerOn ? BEEP_ON_MS[alertLevel] : BEEP_OFF_MS[alertLevel]);
   }
 }
 
 // ====== HIỂN THỊ LÊN LCD ======
 // Màn thường hiện ĐÚNG bản ghi vừa gửi lên server, với AQI và tên mức tính giống hệt Backend,
-// nên LCD và Dashboard luôn cùng số AQI, cùng mức. Chưa gửi lần nào thì hiện số vừa đọc.
-//   Dòng 1: AQI:117 KEM       (thêm "IM" khi đang tắt tiếng)
-//   Dòng 2: PM:42 T:31 H:70%
+// nên LCD, đèn, còi và Dashboard luôn cùng số AQI, cùng mức. Chưa gửi lần nào thì hiện số vừa đọc.
+// Màn tự đổi qua lại giữa 2 trang, mỗi trang 5 giây:
+//   Trang 1:  AQI:117 KEM        (thêm "IM" khi đã bấm nút tắt còi)
+//             PM:42 T:31 H:70%
+//   Trang 2:  CO2:652 ppm
+//             P2.5:42 P10:35
+void lcdPrintLine(int row, const char* text) {
+  lcd.setCursor(0, row);
+  lcd.print(text);
+  for (int i = strlen(text); i < 16; i++) lcd.print(' ');
+}
+
 void updateLCD() {
   if (millis() < lcdHoldUntil) return;   // đang hiện báo cáo 2 phút
 
-  float pm  = hasSent ? sentPM25     : latestPM25;
-  float tmp = hasSent ? sentTemp     : latestTemp;
-  float hum = hasSent ? sentHumidity : latestHumidity;
-  int aqi = pm25ToAQI(pm);
+  float pm   = hasSent ? sentPM25     : latestPM25;
+  float pm10 = hasSent ? sentPM10     : latestPM10;
+  float tmp  = hasSent ? sentTemp     : latestTemp;
+  float hum  = hasSent ? sentHumidity : latestHumidity;
+  int   co2  = hasSent ? sentCO2      : latestCO2;
+  int   aqi  = pm25ToAQI(pm);
+  bool  acked = (alarmAcked && alertLevel >= 1);
 
-  char l0[17], l1[17], a[5], p[5], tt[4], hh[4];
+  char l0[17], l1[17], a[5], p[5], p10[5], tt[4], hh[4], c[6];
   if (aqi < 0) strcpy(a, "--"); else snprintf(a, sizeof(a), "%d", aqi);
-  if (isnan(pm))  strcpy(p, "--");  else snprintf(p, sizeof(p), "%.0f", pm);
-  if (isnan(tmp)) strcpy(tt, "--"); else snprintf(tt, sizeof(tt), "%.0f", tmp);
-  if (isnan(hum)) strcpy(hh, "--"); else snprintf(hh, sizeof(hh), "%.0f", hum);
+  if (isnan(pm))   strcpy(p, "--");   else snprintf(p, sizeof(p), "%.0f", pm);
+  if (isnan(pm10)) strcpy(p10, "--"); else snprintf(p10, sizeof(p10), "%.0f", pm10);
+  if (isnan(tmp))  strcpy(tt, "--");  else snprintf(tt, sizeof(tt), "%.0f", tmp);
+  if (isnan(hum))  strcpy(hh, "--");  else snprintf(hh, sizeof(hh), "%.0f", hum);
+  if (co2 <= 0)    strcpy(c, "--");   else snprintf(c, sizeof(c), "%d", co2);
 
-  snprintf(l0, sizeof(l0), "AQI:%s %s%s", a, aqiLabel(aqi), millis() < muteUntil ? " IM" : "");
-  snprintf(l1, sizeof(l1), "PM:%s T:%s H:%s%%", p, tt, hh);
-
-  lcd.setCursor(0, 0); lcd.print(l0); for (int i = strlen(l0); i < 16; i++) lcd.print(' ');
-  lcd.setCursor(0, 1); lcd.print(l1); for (int i = strlen(l1); i < 16; i++) lcd.print(' ');
+  bool page2 = (millis() / 5000) % 2;
+  if (!page2) {
+    snprintf(l0, sizeof(l0), "AQI:%s %s%s", a, aqiLabel(aqi), acked ? " IM" : "");
+    snprintf(l1, sizeof(l1), "PM:%s T:%s H:%s%%", p, tt, hh);
+  } else {
+    snprintf(l0, sizeof(l0), "CO2:%s ppm%s", c, acked ? " IM" : "");
+    snprintf(l1, sizeof(l1), "P2.5:%s P10:%s", p, p10);
+  }
+  lcdPrintLine(0, l0);
+  lcdPrintLine(1, l1);
 }
 
 // ====== BUILD JSON PAYLOAD ======
@@ -496,8 +494,6 @@ void setup() {
   pms.wakeUp();
   pms.activeMode();
   CO2Serial.begin(9600, SERIAL_8N1, 25, 26);
-  mhz.begin(CO2Serial);
-  mhz.autoCalibration(false);
 
   snprintf(mqttTopic, sizeof(mqttTopic), "sensors/%s/data", DEVICE_ID);
   Serial.print("MQTT topic: ");
@@ -512,6 +508,7 @@ void setup() {
   unsigned long warmupStart = millis();
   while (millis() - warmupStart < 30000) {
     pollPMS();   // vẫn đọc PMS trong lúc chờ để bộ đệm UART không bị tràn
+    pollCO2();
     alarmLoop(); // đèn vàng nháy trong lúc chờ (chưa có số đo)
     delay(10);
   }
@@ -520,6 +517,7 @@ void setup() {
 // ====== LOOP ======
 void loop() {
   pollPMS();   // luôn đọc PMS5003 đầu tiên, liên tục
+  pollCO2();   // gom khung dữ liệu CO2
 
   alarmLoop(); // đèn, còi, nút tắt tiếng - chạy cả khi mất mạng
 
@@ -543,17 +541,22 @@ void loop() {
   if (now - lastReadTime >= READ_INTERVAL_MS) {
     lastReadTime = now;
     readAllSensors();
-    updateAlertLevel();
-    updateLCD();   // nếu vừa có báo cáo 2 phút thì updateLCD() tự giữ màn báo cáo
+    updateLCD();   // làm mới LCD (hiện/tắt chữ IM, trả về màn thường sau báo cáo 2 phút)
   }
 
-  // Gửi dữ liệu MQTT định kỳ
+  // Làm mới LCD mỗi giây để đổi trang (AQI <-> CO2) đúng nhịp 5 giây
+  static unsigned long lastLcdRefresh = 0;
+  if (now - lastLcdRefresh >= 1000) { lastLcdRefresh = now; updateLCD(); }
+
+  // Gửi dữ liệu MQTT định kỳ. Đèn, còi và LCD đổi cùng lúc với Dashboard.
   if (now - lastSendTime >= SEND_INTERVAL_MS) {
     lastSendTime = now;
     String payload = buildPayload();
     hasSent = true;
     sentPM25 = latestPM25; sentPM10 = latestPM10; sentTemp = latestTemp; sentHumidity = latestHumidity;
-    updateLCD();   // LCD đổi cùng lúc với Dashboard
+    sentCO2 = latestCO2;
+    updateAlertLevel();   // đèn + còi theo AQI của bản ghi vừa gửi
+    updateLCD();          // LCD theo cùng bản ghi (nếu có báo cáo 2 phút thì giữ màn báo cáo)
 
     Serial.println("=== JSON PAYLOAD ===");
     Serial.println(payload);

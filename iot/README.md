@@ -1,6 +1,6 @@
 # Khối IoT: Node cảm biến chất lượng không khí (ESP32)
 
-> Tài liệu Task A5.2 (kèm ghi chú chu kỳ gửi của Task A7.2). Người phụ trách: Lê Quang Đạt. Cập nhật ngày 10/11/2026.
+> Tài liệu Task A5.2 (kèm ghi chú chu kỳ gửi của Task A7.2). Người phụ trách: Lê Quang Đạt. Cập nhật ngày 21/11/2026 (thêm cảm biến CO2 thật, cảnh báo theo AQI).
 
 - Firmware: [`esp32_sensor_node/esp32_sensor_node.ino`](esp32_sensor_node/esp32_sensor_node.ino)
 - Sơ đồ đấu nối chi tiết: [`esp32_sensor_node/wiring_diagram.md`](esp32_sensor_node/wiring_diagram.md)
@@ -14,13 +14,14 @@
 ```text
 PMS5003 (PM2.5, PM10) ──┐
 DHT11 (nhiệt độ, độ ẩm) ─┼─► ESP32 ──Wi-Fi / MQTT──► Mosquitto (máy chạy Docker) ──► Backend ──► Dashboard
-CO2 (mô phỏng)           ┘      │
-                                └─► LCD 1602 + 3 đèn LED + còi + nút tắt tiếng (cảnh báo tại chỗ)
+CO2 NDIR (CO2-C8)        ┘      │
+                                └─► LCD 1602 + 3 đèn LED + còi + nút tắt còi (cảnh báo tại chỗ)
 ```
 
 - Đọc cảm biến **mỗi 10 giây**, gửi **mỗi 30 giây** lên topic `sensors/node-01/data` (JSON theo
   `mqtt_data_contract.md`), kèm thời gian có múi giờ `+07:00` lấy từ NTP.
-- **CO2 là giá trị mô phỏng** trong firmware (`simulateCO2()`), vì chưa lắp MH-Z19B. UART2 (chân 25/26) để dành sẵn.
+- **CO2 là số đo thật** từ cảm biến hồng ngoại NDIR (board CO2-C8) qua UART2 (chân 25/26). Cảm biến tự gửi khung 16 byte
+  khoảng 1 giây/lần, không cần thư viện riêng. Gắn từ ngày 20/11/2026; trước đó CO2 là giá trị mô phỏng.
 - Mất Wi-Fi hoặc broker: lưu vào **buffer 50 bản ghi** trong RAM, tự gửi bù khi kết nối lại. Đèn và còi vẫn chạy.
 
 ## 2. Linh kiện và nối dây
@@ -29,11 +30,12 @@ CO2 (mô phỏng)           ┘      │
 |---|---|---|
 | ESP32 DevKit | USB 5V | – |
 | PMS5003 (qua đế chuyển 8 chân) | VCC → **5V / VIN** (không dùng 3.3V), GND → GND | TXD → **GPIO16**, RXD → GPIO17; SET, RST để trống |
+| Cảm biến CO2 NDIR (CO2-C8) | VCC → **5V / VIN**, GND → GND | TX → **GPIO25**, RX → GPIO26 (UART2) |
 | DHT11 | VCC → 3.3V, GND → GND | DATA → **GPIO4** |
 | LCD 1602 + mạch I2C | VCC → 5V, GND → GND | SDA → **GPIO21**, SCL → **GPIO22** (địa chỉ 0x27, hoặc 0x3F) |
 | LED xanh / vàng / đỏ | chân ngắn → GND | chân dài → điện trở 220 Ω → **GPIO18 / 19 / 23** |
 | Còi active 5V | (+) → 5V | (−) → chân C của S8050; E → GND; B → điện trở 1 kΩ → **GPIO27** |
-| Nút tắt tiếng | một chân → GND | chân kia → **GPIO13** (dùng điện trở kéo lên bên trong chip) |
+| Nút tắt còi | một chân → GND | chân kia → **GPIO13** (dùng điện trở kéo lên bên trong chip) |
 
 Tất cả GND phải nối chung. **Luôn rút điện trước khi cắm hoặc tháo dây.**
 S8050 đặt mặt phẳng quay về phía mình thì thứ tự chân là **E – B – C**.
@@ -52,7 +54,6 @@ S8050 đặt mặt phẳng quay về phía mình thì thứ tự chân là **E �
    | ArduinoJson | Benoit Blanchon |
    | DHT sensor library | Adafruit (cài kèm **Adafruit Unified Sensor** khi được hỏi) |
    | PMS Library | Mariusz Kacki |
-   | MH-Z19 | Jonathan Dempsey |
    | LiquidCrystal I2C | Frank de Brabander |
 
 5. Cắm ESP32 mà **Tools → Port** không hiện cổng COM nào: cài driver **CP210x** (Silicon Labs) hoặc
@@ -123,40 +124,44 @@ Nếu Backend đang chạy thì cửa sổ Backend in `Stored sensor reading for
 ## 7. Đọc trạng thái trên node
 
 **LCD, màn thường:** hiện đúng bản ghi vừa gửi lên server, nên **cùng số AQI và cùng mức với Dashboard**
-(AQI tính giống hệt `backend/app/aqi.py`, đổi số mỗi 30 giây cùng lúc với Dashboard):
+(AQI tính giống hệt `backend/app/aqi.py`, đổi số mỗi 30 giây cùng lúc với Dashboard). Màn tự đổi qua lại
+giữa 2 trang, mỗi trang 5 giây:
 
 ```text
-AQI:117 KEM        <- thêm " IM" khi đang tắt tiếng
-PM:42 T:31 H:70%
+Trang 1:  AQI:117 KEM        <- thêm " IM" khi đã bấm nút tắt còi
+          PM:42 T:31 H:70%
+Trang 2:  CO2:652 ppm
+          P2.5:42 P10:35
 ```
 
 Mức: `TOT` (AQI ≤ 50), `TB` (trung bình, ≤ 100), `KEM` (≤ 150), `XAU` (≤ 200), `RAT XAU` (≤ 300), `NGUY HAI`.
-`AQI:-- LOI` là chưa có số đo hoặc PMS5003 lỗi.
+`AQI:-- LOI` là chưa có số đo hoặc PMS5003 lỗi; `CO2:-- ppm` là cảm biến CO2 đang làm nóng hoặc lỗi.
 
-**LCD, màn báo cáo 2 phút:** cứ 2 phút (hoặc ngay khi mức đèn thay đổi) hiện khoảng 9 giây mức của
-**PM2.5 trung bình 2 phút**, rồi trở lại màn thường:
+**LCD, màn báo cáo:** mỗi khi mức đèn đổi và cứ 2 phút một lần, hiện khoảng 9 giây rồi trở lại màn thường
+(Serial Monitor cũng in một dòng `Báo cáo: ...`):
 
 ```text
-TB2P:KEM
-AQI113 PM 40.5
+AQI:117 KEM
+DEN:VANG   PM42
 ```
 
-**Đèn và còi** dựa trên **PM2.5 trung bình 2 phút** (12 lần đọc), không dựa trên số tức thời, để đèn không nhấp nháy
-theo nhiễu. Vì vậy khi bụi vừa tăng, có thể LCD và Dashboard đã ghi `KEM` mà đèn vẫn xanh thêm 1–2 phút.
+**Đèn và còi** dùng **cùng số AQI với LCD và Dashboard** (AQI của bản ghi vừa gửi), đổi mức mỗi 30 giây khi gửi.
 Serial Monitor in tên mức đèn là `XANH`, `VANG`, `DO`, `DO NHAY`.
 
-| PM2.5 TB 2 phút (µg/m³) | Đèn | Còi |
+| AQI bản ghi gửi đi | Đèn | Còi (kêu / nghỉ) |
 |---|---|---|
-| ≤ 35,4 | Xanh | Im |
-| 35,5 – 55,4 | Vàng | Kêu **5 tiếng** khi chuyển sang; còn ở mức này thì nhắc lại mỗi 2 phút |
-| 55,5 – 125,4 | Đỏ | Kêu **7 tiếng** khi chuyển sang; nhắc lại mỗi 2 phút |
-| > 125,4 | Đỏ nháy | Kêu **10 tiếng**, lặp lại mỗi 60 giây |
+| ≤ 100 | Xanh | Im |
+| 101 – 150 | Vàng | 0,6 s / 0,6 s (tiếng dài, chậm) |
+| 151 – 200 | Đỏ | 0,2 s / 0,2 s (tiếng ngắn, nhanh) |
+| > 200 | Đỏ nháy | 0,1 s / 0,1 s (rất nhanh) |
 | Chưa có số đo / PMS lỗi | Vàng nháy | Im |
 
-- Muốn hạ mức thì PM2.5 phải giảm thêm **2 µg/m³** dưới ranh giới, để đèn không nhảy qua lại liên tục.
-- Vừa khởi động mà đã ở mức đỏ trở lên thì kêu 7 tiếng ngay.
-- **Nút tắt tiếng:** bấm 1 lần thì im 30 phút (LCD hiện `IM`), đèn vẫn chạy; bấm lần nữa thì còi bật lại.
-- **22h–6h:** chỉ bật đèn, còi không kêu.
+- Theo bảng US EPA 2024, AQI 100 / 150 / 200 ứng với PM2.5 35,4 / 55,4 / 125,4 µg/m³.
+- Muốn hạ mức thì AQI phải giảm thêm **5 điểm** dưới ranh giới (ví dụ đang vàng thì AQI ≤ 95 mới về xanh), để đèn không nhảy qua lại.
+- Từ mức vàng trở lên, còi **kêu liên tục** cho tới khi bấm nút.
+- **Nút tắt còi:** bấm 1 lần thì còi im, LCD hiện `IM`, đèn vẫn chạy. Còi tự kêu lại khi mức **xấu thêm**
+  (ví dụ vàng → đỏ) hoặc khi không khí đã về xanh rồi xấu trở lại.
+- Chưa có giờ yên tĩnh: còi vẫn kêu cả ban đêm.
 - Vừa cấp điện: sáng cả 3 đèn và kêu 1 tiếng để tự kiểm tra.
 
 ## 8. Cấp nguồn và lắp đặt (chạy độc lập)
@@ -168,7 +173,7 @@ Serial Monitor in tên mức đèn là `XANH`, `VANG`, `DO`, `DO NHAY`.
    **Không** vừa cấp nguồn qua chân VIN vừa cắm USB máy tính cùng lúc.
 4. Đặt node chỗ **khô ráo, thoáng gió**. Không úp cửa hút/xả của PMS5003 vào tường; mạch hở không chạm khung kim loại;
    tránh nắng chiếu trực tiếp, mưa, và nguồn khói hoặc nhiệt cục bộ (bếp, quạt hút).
-5. Khi đóng hộp: khoét lỗ cho cả cửa hút lẫn cửa xả của PMS5003; đặt DHT11 sát lỗ thông gió, xa ESP32 vì ESP32 hơi ấm khi chạy.
+5. Khi đóng hộp: khoét lỗ cho cả cửa hút lẫn cửa xả của PMS5003; đặt cảm biến CO2 và DHT11 sát lỗ thông gió, xa ESP32 vì ESP32 hơi ấm khi chạy.
 6. Dữ liệu tự gửi về server, không cần mở Serial Monitor. Kiểm tra bằng Dashboard hoặc log Mosquitto (mục 6).
 
 ## 9. Bảo trì
@@ -196,13 +201,14 @@ lại hệ thống, chạy **Backend ngay sau Docker** để không bỏ lỡ ph
 
 | Thông số | Giá trị hiện tại | Lý do |
 |---|---|---|
-| `READ_INTERVAL_MS` | 10.000 (10 s) | Đủ dày để tính PM2.5 trung bình 2 phút (12 mẫu) cho cảnh báo tại chỗ, phản ứng nhanh khi có khói |
+| `READ_INTERVAL_MS` | 10.000 (10 s) | DHT11 đọc tối đa 1 lần/giây; PMS5003 và cảm biến CO2 tự gửi liên tục nên chỉ cần lấy giá trị mới nhất |
 | `SEND_INTERVAL_MS` | 30.000 (30 s) | **Chế độ demo**: Dashboard cập nhật gần thời gian thực. Khoảng 2.880 bản ghi/ngày, ~0,4 MB/ngày với gói tin ~150 byte |
 | Đề xuất khi chạy lâu dài | 300.000 (5 phút) | AI chỉ dùng trung bình theo giờ, 12 mẫu/giờ là đủ. Số bản ghi giảm 10 lần (~288/ngày), đỡ tải broker và DB |
 | `BUFFER_SIZE` | 50 bản ghi | Ở 30 s giữ được ~25 phút mất mạng; ở 5 phút giữ được ~4 giờ |
 | `WIFI_RETRY_MS` / `MQTT_RETRY_MS` | 30 s / 30 s | Mỗi lần thử kết nối broker có thể chặn ~3 s, nên thử thưa để đèn, còi, nút bị gián đoạn ít nhất |
 
-Cảnh báo tại chỗ dựa trên chu kỳ **đọc** (10 s), nên tăng chu kỳ gửi lên 5 phút không làm chậm đèn và còi.
+Đèn, còi và LCD đổi mức theo bản ghi **gửi đi**, nên nếu tăng chu kỳ gửi lên 5 phút thì cảnh báo tại chỗ cũng chậm theo
+(tối đa 5 phút). Chạy demo nên giữ 30 giây.
 
 ## 11. Kết quả chạy thử dài giờ
 
@@ -210,8 +216,9 @@ Cảnh báo tại chỗ dựa trên chu kỳ **đọc** (10 s), nên tăng chu k
 |---|---|
 | 31/10 13:57 → 01/11 01:57: 12 giờ, nguồn củ sạc 5V, gửi 30 s/lần | **1.438 bản ghi** (lý thuyết 1.440, ~99,9%), **0** khoảng mất dữ liệu > 2 phút |
 | Buffer khi mất kết nối (31/10, broker sai IP) | Giữ 14 bản ghi, gửi bù đủ khi kết nối lại |
+| 20/11 16:01 → 21/11 01:17: 9 giờ 15 phút, **có cảm biến CO2 thật** | **1.112/1.112 bản ghi** (100%), khoảng cách lớn nhất 30 s, không bản ghi nào thiếu CO2; CO2 trung vị 450 ppm |
 
-Cách đếm: `docs/LENH_CHAY.md` mục 12. Đánh giá chất lượng dữ liệu thật: `ai/MODEL_CARD.md` mục 2.2.
+Cách đếm: `docs/LENH_CHAY.md` mục 12. Đánh giá chất lượng dữ liệu thật: `ai/MODEL_CARD.md` mục 2.2; lần chạy có CO2: `ai/MODEL_CARD.md` mục 9.
 
 ## 12. Lỗi thường gặp
 
@@ -220,10 +227,12 @@ Cách đếm: `docs/LENH_CHAY.md` mục 12. Đánh giá chất lượng dữ li�
 | `WiFi kết nối thất bại!` | Sai tên hoặc mật khẩu, Wi-Fi 5 GHz, node ở xa router | Sửa `WIFI_SSID` / `WIFI_PASSWORD`, dùng Wi-Fi 2.4 GHz, đặt node gần router |
 | `Kết nối MQTT thất bại, rc=-2` lặp lại | **IP máy chạy Docker đã đổi**, Docker chưa chạy, tường lửa chặn cổng 1883, khác mạng | `ipconfig` rồi sửa `MQTT_BROKER` và nạp lại; mở Docker; mở cổng 1883 |
 | `(PMS:LOI)`, `Không nhận được dữ liệu từ PMS5003`, LCD `LOI`, đèn vàng nháy | PMS5003 không gửi dữ liệu | Kiểm tra 5V; **đổi chỗ 2 dây GPIO16/GPIO17**; đợi đủ 30 giây khởi động |
+| `Không nhận được dữ liệu từ cảm biến CO2`, LCD `CO2:-- ppm` sau khi đã qua 30 giây khởi động | Cảm biến CO2 không gửi khung dữ liệu | Kiểm tra 5V; dây TX của cảm biến phải vào **GPIO25**; thử đổi chỗ 2 dây GPIO25/GPIO26 |
 | `T=nan H=nan`, LCD hiện `--` (ngay từ lúc khởi động) | DHT11 chưa đọc được lần nào. Nếu đang chạy mà DHT11 lỗi, node giữ giá trị đọc được gần nhất | Kiểm tra dây DATA vào GPIO4; thêm điện trở 10 kΩ giữa DATA và VCC nếu module không có sẵn |
 | `Giờ hiện tại: chưa đồng bộ được NTP` | Wi-Fi không ra được Internet | Node vẫn gửi, server tự gán giờ nhận; kiểm tra mạng |
 | LCD sáng nhưng không có chữ | Sai địa chỉ I2C hoặc chưa chỉnh độ tương phản | Đổi `0x27` thành `0x3F` trong code; vặn biến trở xanh sau LCD |
-| Còi không kêu dù PM cao | Mức vàng chỉ kêu 1 tiếng ngắn; đang tắt tiếng (`IM`); đang trong khung 22h–6h; cắm ngược chân S8050 | Bấm nút để bật lại còi; kiểm tra thứ tự chân E – B – C |
+| Còi không kêu dù PM cao | AQI chưa vượt 100; đã bấm nút tắt còi (`IM`); cắm ngược chân S8050 | Còi tự kêu lại khi mức xấu thêm; kiểm tra thứ tự chân E – B – C |
+| Đèn đổi chậm hơn số trên Serial | Đèn/còi chỉ đổi khi gửi bản ghi (30 giây/lần), giống Dashboard | Không phải lỗi |
 | Đèn sai màu | Đổi chỗ dây GPIO19 và GPIO23 | Vàng → GPIO19, đỏ → GPIO23 |
 | Độ ẩm đứng yên ở 80% về đêm | DHT11 bão hoà ở độ ẩm cao (cảm biến rẻ, sai số ±5%) | Không phải lỗi, ghi vào phần hạn chế. Muốn chính xác hơn thì thay DHT22 hoặc SHT31 |
 

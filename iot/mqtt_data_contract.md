@@ -6,7 +6,7 @@ cả nhóm đồng ý trước khi sửa code**, vì cả 4 module đều phụ 
 ## 1. MQTT — Node cảm biến gửi lên Backend
 
 - **Topic:** `sensors/<device_id>/data` — ví dụ: `sensors/node-01/data`
-- **QoS đề xuất:** 1 (at-least-once)
+- **QoS:** 0 (thư viện PubSubClient chỉ publish được QoS 0); dữ liệu khi mất kết nối được giữ trong buffer 50 bản ghi trên node và gửi bù
 - **Payload (JSON):**
 
 ```json
@@ -17,7 +17,7 @@ cả nhóm đồng ý trước khi sửa code**, vì cả 4 module đều phụ 
   "co2": 620,
   "temperature": 29.4,
   "humidity": 71,
-  "timestamp": "2026-09-22T09:30:00"
+  "timestamp": "2026-11-20T16:30:26+07:00"
 }
 ```
 
@@ -26,20 +26,15 @@ cả nhóm đồng ý trước khi sửa code**, vì cả 4 module đều phụ 
 | `device_id` | string | — | định danh duy nhất mỗi node, dạng `node-XX` |
 | `pm25` | float | µg/m³ | bụi mịn PM2.5 — số đo thật (PMS5003) |
 | `pm10` | float | µg/m³ | bụi mịn PM10 — số đo thật (PMS5003) |
-| `co2` | int | ppm | nồng độ CO2 — **mô phỏng, xem ghi chú bên dưới** |
+| `co2` | int | ppm | nồng độ CO2 — số đo thật (cảm biến NDIR CO2-C8, từ 20/11/2026); `null` khi đang làm nóng hoặc lỗi |
 | `temperature` | float | °C | số đo thật (DHT11) |
 | `humidity` | float | % | số đo thật (DHT11) |
-| `timestamp` | string | ISO-8601 | giờ đo tại node (UTC hoặc giờ VN thống nhất trước) |
+| `timestamp` | string | ISO-8601 | giờ đo tại node theo NTP, **có múi giờ `+07:00`**; không có giờ thật thì bỏ trống, Backend tự gán giờ nhận |
 
-> ⚠️ **Ghi chú quan trọng (cập nhật Tuần 4):** `pm25`, `pm10` đọc từ cảm biến
-> **PMS5003 thật** qua UART. PMS5003 đã đặt mua nhưng đang **về trễ** (~7-9 ngày kể từ
-> đầu Tuần 4) — trong lúc chờ hàng, firmware **tự động fallback** sang dữ liệu mô
-> phỏng cho `pm25`/`pm10` (không đứt luồng dữ liệu), rồi tự chuyển sang đọc thật ngay
-> khi cảm biến được cắm, không cần sửa code hay data contract. `co2` vẫn luôn là
-> **dữ liệu mô phỏng** (chưa mua MH-Z19B). `temperature`/`humidity` (DHT11) là số đo
-> thật. Tên field, kiểu dữ liệu, đơn vị và toàn bộ format JSON **không đổi** —
-> Backend/AI/Web không cần sửa code dù dữ liệu pm25/pm10 đang là thật hay tạm mô
-> phỏng. Xem tác động với việc huấn luyện/đánh giá mô hình AI trong `ai/MODEL_CARD.md`.
+> ℹ️ **Ghi chú (cập nhật 21/11/2026):** cả 5 trường số đều là **số đo thật**: `pm25`, `pm10` từ PMS5003,
+> `co2` từ cảm biến NDIR, `temperature`/`humidity` từ DHT11. Trước ngày 20/11/2026, `co2` là giá trị mô phỏng
+> trong firmware (lần chạy thử 12 giờ ngày 31/10 vẫn dùng CO2 mô phỏng). Tên field, kiểu dữ liệu, đơn vị và
+> format JSON **không đổi**. Tác động với mô hình AI xem `ai/MODEL_CARD.md`.
 
 Node nào chưa đọc được cảm biến nào thì gửi `null` cho trường đó — Backend cần chấp
 nhận `null` và không được crash.
