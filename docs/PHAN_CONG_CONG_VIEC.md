@@ -82,7 +82,7 @@ Bốn thành viên phụ trách bốn khối chính, ghép nối với nhau qua 
 | Xây REST API cung cấp dữ liệu chuẩn hoá cho AI & Dashboard | `backend/app/main.py` (FastAPI) | FastAPI |
 | Endpoint lấy dữ liệu lịch sử theo node/khoảng thời gian (phục vụ huấn luyện AI) | `GET /api/readings` | FastAPI + InfluxDB client |
 | Endpoint nhận kết quả dự báo từ khối AI và lưu lại | `POST /api/forecasts` | FastAPI |
-| WebSocket đẩy dữ liệu realtime cho Dashboard | `backend/app/ws.py` | FastAPI WebSocket |
+| WebSocket đẩy dữ liệu realtime cho Dashboard | `backend/app/main.py` (`/ws/live`) | FastAPI WebSocket |
 | Cơ chế log & giám sát phát hiện node mất kết nối | Log/alert cơ bản | logging module |
 | Thiết kế hướng mở rộng nhiều node, nhiều người dùng đồng thời | Ghi chú kiến trúc trong tài liệu | — |
 | Viết tài liệu API (OpenAPI/Swagger tự sinh từ FastAPI) | `/docs` endpoint | FastAPI |
