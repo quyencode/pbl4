@@ -146,7 +146,7 @@ cd "C:\Users\Acer\OneDrive\文档\Github\pbl4"
 # Dự báo 24 giờ tới cho node-01, gửi kết quả về Backend (lưu PostgreSQL)
 py -3.12 ai\predict.py --device_id node-01
 
-# Lập lịch chạy predict.py mỗi giờ trên Windows (chạy một lần từ thư mục repo)
+# Lập lịch chạy predict.py mỗi 15 phút, chạy ẩn (chạy một lần từ thư mục repo; thêm -IntervalMinutes 60 nếu muốn mỗi giờ)
 powershell -ExecutionPolicy Bypass -File scripts\install_predict_task.ps1 -DeviceId node-01
 
 # Huấn luyện lại mô hình trên dữ liệu mô phỏng (lưu vào model\lstm_model.keras)
@@ -175,14 +175,15 @@ Get-ScheduledTask -TaskName "PBL4-AirQuality-Predict" | Get-ScheduledTaskInfo
 | `2147942402` (`0x80070002`) | **Không tìm thấy file** (`py` hoặc `predict.py`), thường do đường dẫn có chữ `文档` bị lỗi mã hoá. Cài lại bằng khối lệnh bên dưới |
 
 > Lưu ý: `0` chỉ có nghĩa là lệnh `py` chạy xong. Nếu Backend đang tắt thì lần đó **không lưu được dự báo**.
-> Kiểm tra thật bằng Dashboard: góc biểu đồ phải ghi "Dự báo lúc ..." trong vòng 1 giờ, không có chữ "đã cũ".
+> Kiểm tra thật bằng Dashboard: góc biểu đồ phải ghi "Dự báo lúc ..." trong vòng 15 phút, không có chữ "đã cũ".
 
-Cài lại task với đường dẫn đầy đủ (PowerShell thường, dán **cả khối**). Chạy lần đầu sau 1 phút, rồi mỗi giờ:
+Cài lại task với đường dẫn đầy đủ (PowerShell thường, dán **cả khối**). Chạy lần đầu sau 1 phút, rồi mỗi 15 phút,
+chạy ẩn qua `conhost --headless` (không bật cửa sổ console). Không dùng `pyw.exe`: TensorFlow bị lỗi ngầm khi không có console.
 ```powershell
 $repo = "C:\Users\Acer\OneDrive\文档\Github\pbl4"
 $py   = (Get-Command py).Source
-$action   = New-ScheduledTaskAction -Execute $py -Argument "-3.12 ai\predict.py --device_id node-01" -WorkingDirectory $repo
-$trigger  = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1) -RepetitionInterval (New-TimeSpan -Hours 1)
+$action   = New-ScheduledTaskAction -Execute "conhost.exe" -Argument "--headless `"$py`" -3.12 ai\predict.py --device_id node-01" -WorkingDirectory $repo
+$trigger  = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1) -RepetitionInterval (New-TimeSpan -Minutes 15) -RepetitionDuration (New-TimeSpan -Days 3650)
 $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable
 Register-ScheduledTask -TaskName "PBL4-AirQuality-Predict" -Action $action -Trigger $trigger -Settings $settings -Force
 ```
@@ -196,7 +197,7 @@ Enable-ScheduledTask  -TaskName "PBL4-AirQuality-Predict"
 Cách tạm nếu task hỏng mà chưa kịp sửa: mở một cửa sổ PowerShell riêng ở thư mục `pbl4`, chạy rồi để nguyên
 (Ctrl + C để dừng):
 ```powershell
-while ($true) { py -3.12 ai\predict.py --device_id node-01; Start-Sleep -Seconds 3600 }
+while ($true) { py -3.12 ai\predict.py --device_id node-01; Start-Sleep -Seconds 900 }
 ```
 
 ---
@@ -242,8 +243,8 @@ docker compose down
 | GitHub Desktop báo `index.lock` | Một lệnh git trước bị dừng giữa chừng | Đóng các cửa sổ git đang chạy rồi xoá file `.git\index.lock` |
 | Dashboard ghi "Dự báo lúc ... · đã cũ", đường dự báo nằm lẫn vào quá khứ | Scheduled Task không chạy được | Xem mục 5, phần Scheduled Task |
 | Dashboard cảnh báo liên tục dù PM2.5 chỉ ~40 | Ngưỡng **AQI 100** ứng với PM2.5 chỉ 35.4, thấp hơn ngưỡng PM2.5 = 55 | Đặt ngưỡng AQI = **150** cho khớp PM2.5 = 55, bấm **Lưu ngưỡng** |
-| Còi node không kêu dù Dashboard đã cảnh báo | Còi dựa vào **PM2.5 trung bình 2 phút** của node, không dựa vào AQI; mức vàng chỉ kêu 1 tiếng ngắn; LCD hiện `IM` là đang tắt tiếng | Để khói gần PMS 1–2 phút cho vượt 55.4 (đèn đỏ, kêu 3 tiếng); bấm nút tắt tiếng lần nữa để bật lại |
-| Biểu đồ dự báo nhảy cao bất thường so với số đo hiện tại | 24 giờ gần nhất có ít dữ liệu thật (node mới chạy lại) | Để node chạy vài giờ, task tự dự báo lại mỗi giờ |
+| Còi node không kêu dù Dashboard đã cảnh báo | Còi kêu khi **AQI > 100**, còn ngưỡng cảnh báo Dashboard do người dùng đặt (mặc định AQI 150); LCD hiện `IM` là đã bấm tắt còi | Còi tự kêu lại khi mức xấu thêm; kiểm tra dây còi và transistor (`iot/README.md` mục 12) |
+| Biểu đồ dự báo nhảy cao bất thường so với số đo hiện tại | 24 giờ gần nhất có ít dữ liệu thật (node mới chạy lại) | Để node chạy vài giờ, task tự dự báo lại mỗi 15 phút |
 
 Mở cổng 1883 cho node kết nối (PowerShell **Run as administrator**, chạy 1 lần):
 ```powershell
@@ -283,7 +284,7 @@ try { $l = Invoke-RestMethod "http://localhost:8000/api/readings?device_id=node-
 | Docker | 3 container `aqi_mosquitto`, `aqi_influxdb`, `aqi_postgres` đều **Up** |
 | Cổng 8000 / 5173 | **DANG CHAY** |
 | Python | Có ít nhất 1 tiến trình (Backend) |
-| Scheduled Task | `LastTaskResult : 0`, `LastRunTime` trong vòng 1 giờ |
+| Scheduled Task | `LastTaskResult : 0`, `LastRunTime` trong vòng 15 phút |
 | Node | "Ban ghi moi nhat" cách giờ hiện tại **dưới 1 phút** |
 
 ---
@@ -358,4 +359,14 @@ File này có **cả dữ liệu mô phỏng cũ** (24/08–22/09, mỗi giờ 1
 Import-Csv ai\data\node-01.csv | Where-Object { [datetime]$_.timestamp -ge [datetime]"2026-10-31T13:57:00+07:00" } | Export-Csv ai\data\node-01_real.csv -NoTypeInformation -Encoding UTF8
 (Import-Csv ai\data\node-01_real.csv).Count
 ```
-`ai/data/*.csv` đã nằm trong `.gitignore` nên **không commit**; gửi cho Lợi qua Zalo/Drive.
+`ai/data/*.csv` nằm trong `.gitignore` nên **không commit**, trừ 3 file minh chứng được giữ lại trong repo:
+`mock_readings.csv` (dữ liệu huấn luyện), `node-01_real.csv` (chạy thử 31/10) và 2 file của lần chạy có CO2 bên dưới.
+
+**Lần chạy có cảm biến CO2 thật (20/11 16:01 → 21/11 01:17)** — xuất số đo và các lượt dự báo, rồi tính lại số liệu
+của báo cáo mục 4.3.8 (đổi mốc thời gian nếu chạy lần khác; `generated_at` trong PostgreSQL là giờ UTC):
+```powershell
+py -3.12 ai\fetch_data.py --device_id node-01 --from_ 2026-11-20T16:00:00+07:00 --out ai\data\node-01_co2real.csv
+docker exec aqi_postgres psql -U aqi_user -d aqi_db -c "\copy (SELECT r.generated_at, p.timestamp, p.pm25 FROM forecast_runs r JOIN forecast_points p ON p.forecast_run_id = r.id WHERE r.device_id = 'node-01' AND r.generated_at >= '2026-11-20 09:00' ORDER BY 1, 2) TO STDOUT CSV HEADER" | Out-File -Encoding utf8 ai\data\forecasts_co2real.csv
+py -3.12 ai\evaluate_co2_run.py
+```
+Kết quả (bảng CSV và 2 hình) ghi vào `ai/results/co2_run_2026-11-20/`.

@@ -1,0 +1,3 @@
+﻿mo_hinh,MAE,RMSE,sai_lech_TB,MAPE_%
+Baseline persistence,11.77,14.11,7.01,108.6
+LSTM 5 đặc trưng,21.04,24.08,21.04,195.7

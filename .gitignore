@@ -17,6 +17,10 @@ ai/model/*.h5
 ai/model/*.keras
 ai/data/*.csv
 !ai/data/mock_readings.csv
+# Dữ liệu thật dùng làm minh chứng trong báo cáo
+!ai/data/node-01_real.csv
+!ai/data/node-01_co2real.csv
+!ai/data/forecasts_co2real.csv
 
 # Docker volumes (local dev)
 mosquitto/data/
