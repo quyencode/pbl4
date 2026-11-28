@@ -13,23 +13,20 @@ BACKEND_API_BASE_URL = os.getenv("BACKEND_API_BASE_URL", "http://localhost:8000"
 def fetch_readings(device_id: str, from_: str = None, to: str = None, limit: int = 5000) -> pd.DataFrame:
     params = {"device_id": device_id, "limit": limit}
     if from_:
-        params["from"] = from_  # Backend nhận tham số tên "from"
+        params["from"] = from_
     if to:
         params["to"] = to
 
     try:
-        # Cố gắng lấy dữ liệu từ Backend API
         resp = requests.get(f"{BACKEND_API_BASE_URL}/api/readings", params=params, timeout=5)
         resp.raise_for_status()
         data = resp.json()
         
-        # Xử lý cấu trúc dữ liệu trả về từ API
         items = data["items"] if isinstance(data, dict) and "items" in data else data
         df = pd.DataFrame(items)
     except Exception as e:
         print(f"[Fallback] Không thể kết nối Backend API ({e}), đang chuyển sang đọc file CSV cục bộ...")
         
-        # Đường dẫn dự phòng đọc từ thư mục data local
         local_path = os.path.join(os.path.dirname(__file__), "data", f"{device_id}.csv")
         if not os.path.exists(local_path):
             local_path = os.path.join(os.path.dirname(__file__), "data", "node-01.csv")

@@ -31,8 +31,6 @@ FLOAT_FIELDS = ("pm25", "pm10", "temperature", "humidity")
 _influx_client = InfluxDBClient(url=INFLUXDB_URL, token=INFLUXDB_TOKEN, org=INFLUXDB_ORG)
 _write_api = _influx_client.write_api(write_options=SYNCHRONOUS)
 
-# Hàm được gọi sau mỗi lần ghi InfluxDB thành công (main.py dùng để đẩy WebSocket).
-# Chạy trên thread của paho-mqtt, nên hàm đăng ký vào đây không được block lâu.
 _reading_listener: Optional[Callable[[dict[str, Any]], None]] = None
 _alert_listener: Optional[Callable[[dict[str, Any]], None]] = None
 _alert_above: dict[tuple[str, str], bool] = {}
@@ -146,9 +144,6 @@ def write_to_influx(data: dict[str, Any]) -> None:
         raise ValueError("payload does not match the sensor data contract")
 
     fields = {name: data.get(name) for name in SENSOR_FIELDS if data.get(name) is not None}
-    # InfluxDB cố định kiểu dữ liệu của từng field ngay lần ghi đầu tiên. ESP32 (ArduinoJson)
-    # gửi 78.0 thành 78 -> nếu ghi dạng số nguyên sẽ bị từ chối "field type conflict" và mất
-    # cả bản ghi. Vì vậy luôn ép các field số thực về float, co2 về int.
     for name in FLOAT_FIELDS:
         if name in fields:
             fields[name] = float(fields[name])
@@ -227,7 +222,6 @@ def on_message(client: mqtt.Client, userdata: Any, msg: Any) -> None:
         try:
             listener(data)
         except Exception:
-            # Lỗi đẩy realtime không được làm mất dữ liệu đã ghi
             logger.exception("Reading listener failed for %s", data["device_id"])
 
 

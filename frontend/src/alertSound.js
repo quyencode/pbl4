@@ -12,7 +12,6 @@ export function unlockAlertSound() {
   return true;
 }
 
-// 3 tiếng "bíp" ngắn
 export function playAlertSound() {
   if (!audioCtx) return;
   const start = audioCtx.currentTime + 0.05;

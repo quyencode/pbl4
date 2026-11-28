@@ -17,7 +17,6 @@ if (-not (Test-Path -LiteralPath $predictScript)) {
     throw "Không tìm thấy ai\predict.py trong $repoRoot"
 }
 
-# Dùng đường dẫn đầy đủ của py.exe: Task Scheduler không phải lúc nào cũng có PATH giống PowerShell
 $py = (Get-Command py.exe -ErrorAction SilentlyContinue).Source
 if (-not $py) { throw "Không tìm thấy py.exe (Python Launcher). Cài Python 3.12 và chọn 'py launcher'." }
 
@@ -25,7 +24,6 @@ $pyArgs = "-3.12 `"ai\predict.py`" --device_id $DeviceId"
 if ($ShowWindow) {
     $action = New-ScheduledTaskAction -Execute $py -Argument $pyArgs -WorkingDirectory $repoRoot
 } else {
-    # conhost --headless: chạy py.exe bình thường (vẫn có stdout cho TensorFlow) nhưng không hiện cửa sổ
     $action = New-ScheduledTaskAction -Execute "conhost.exe" -Argument "--headless `"$py`" $pyArgs" -WorkingDirectory $repoRoot
 }
 $trigger = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1) `

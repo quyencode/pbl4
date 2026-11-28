@@ -17,7 +17,7 @@ CREATE TABLE IF NOT EXISTS users (
     email           VARCHAR(150) UNIQUE NOT NULL,
     full_name       VARCHAR(100),
     password_hash   VARCHAR(255) NOT NULL,
-    role            VARCHAR(20) DEFAULT 'viewer',  -- 'admin' | 'viewer'
+    role            VARCHAR(20) DEFAULT 'viewer',
     created_at      TIMESTAMP DEFAULT NOW()
 );
 
@@ -32,15 +32,13 @@ CREATE TABLE IF NOT EXISTS alert_configs (
 CREATE TABLE IF NOT EXISTS alert_events (
     id              SERIAL PRIMARY KEY,
     device_id       VARCHAR(50) REFERENCES devices(device_id) ON DELETE CASCADE,
-    metric          VARCHAR(20) NOT NULL,   -- 'pm25' | 'aqi'
+    metric          VARCHAR(20) NOT NULL,
     value           DOUBLE PRECISION NOT NULL,
     threshold       DOUBLE PRECISION NOT NULL,
     triggered_at    TIMESTAMP DEFAULT NOW(),
     acknowledged    BOOLEAN DEFAULT FALSE
 );
 
--- Bảng lưu tóm tắt các lần chạy dự báo (chi tiết từng điểm dự báo có thể lưu
--- ở InfluxDB hoặc bảng con forecast_points, tuỳ nhóm quyết định khi triển khai)
 CREATE TABLE IF NOT EXISTS forecast_runs (
     id              SERIAL PRIMARY KEY,
     device_id       VARCHAR(50) REFERENCES devices(device_id) ON DELETE CASCADE,
@@ -59,7 +57,6 @@ CREATE TABLE IF NOT EXISTS forecast_points (
     pm25            DOUBLE PRECISION
 );
 
--- Dữ liệu mẫu để test nhanh khi chưa có node thật
 INSERT INTO devices (device_id, name, location, is_active)
 VALUES ('node-01', 'Node thử nghiệm 1', 'Phòng Lab', TRUE)
 ON CONFLICT (device_id) DO NOTHING;

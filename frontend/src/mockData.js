@@ -13,7 +13,6 @@ export const MOCK_LATEST = {
   timestamp: new Date().toISOString(),
 };
 
-// 24 điểm dữ liệu giả lập theo giờ gần nhất, dao động nhẹ quanh mức PM2.5 trung bình
 export const MOCK_HISTORY = Array.from({ length: 24 }, (_, i) => {
   const t = new Date(Date.now() - (23 - i) * 60 * 60 * 1000);
   return {
@@ -22,7 +21,6 @@ export const MOCK_HISTORY = Array.from({ length: 24 }, (_, i) => {
   };
 });
 
-// Dự báo mẫu 24 giờ tới (dùng khi backend chưa chạy, để xem trước biểu đồ thực tế + dự báo)
 export const MOCK_FORECAST = {
   device_id: "node-01",
   generated_at: new Date().toISOString(),

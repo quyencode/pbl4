@@ -37,7 +37,7 @@ def simulate_reading(device_id: str, ts: datetime) -> dict:
     """Sinh 1 bản ghi có quy luật theo giờ trong ngày (giờ Việt Nam), giống generate_mock_data.py."""
     hour = (ts.astimezone(timezone(timedelta(hours=7))).hour
             + ts.astimezone(timezone(timedelta(hours=7))).minute / 60)
-    rush = math.exp(-((hour - 8) ** 2) / 3) + math.exp(-((hour - 18) ** 2) / 3)  # giờ cao điểm
+    rush = math.exp(-((hour - 8) ** 2) / 3) + math.exp(-((hour - 18) ** 2) / 3)
     pm25 = max(3.0, 22 + 25 * rush + random.gauss(0, 3))
     pm10 = pm25 * random.uniform(1.4, 1.7)
     co2 = int(450 + 120 * math.exp(-((hour - 21) ** 2) / 8) + random.gauss(0, 15))

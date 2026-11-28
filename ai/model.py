@@ -17,7 +17,6 @@ def create_sequences(scaled_data, seq_length=24):
     X = np.array(X)
     y = np.array(y)
     
-    # Reshape X thành dạng 3D cho LSTM: [samples, time_steps, features]
     X = np.reshape(X, (X.shape[0], X.shape[1], 1))
     return X, y
 
@@ -38,7 +37,6 @@ def build_lstm_model(seq_length=1):
     return model
 
 if __name__ == "__main__":
-    # Test thử việc tạo sequence và compile mô hình từ dữ liệu tiền xử lý
     from preprocess import load_and_preprocess_data
     
     file_path = "ai/data/mock_readings.csv"

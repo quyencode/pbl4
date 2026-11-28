@@ -405,7 +405,6 @@ body {
   .metric-value { font-size: 22px; }
 }
 
-/* Nút trong banner cảnh báo: tắt tiếng / bật âm thanh */
 .banner-action {
   margin-left: auto;
   flex-shrink: 0;

@@ -11,7 +11,6 @@ from __future__ import annotations
 import math
 from typing import Optional
 
-# (PM2.5 thấp, PM2.5 cao, AQI thấp, AQI cao) - đơn vị µg/m³
 PM25_BREAKPOINTS = (
     (0.0, 9.0, 0, 50),
     (9.1, 35.4, 51, 100),
@@ -33,14 +32,12 @@ def pm25_to_aqi(pm25: Optional[float]) -> Optional[int]:
     if not math.isfinite(value) or value < 0:
         return None
 
-    # EPA cắt (truncate) về 1 chữ số thập phân trước khi tra bảng
     value = math.floor(round(value * 10, 6)) / 10
     if value > PM25_BREAKPOINTS[-1][1]:
         return 500
 
     for c_low, c_high, i_low, i_high in PM25_BREAKPOINTS:
         if value <= c_high:
-            # Khoảng hở giữa hai mức (vd 9.05 sau khi cắt vẫn rơi vào mức dưới)
             value = max(value, c_low)
             return round((i_high - i_low) / (c_high - c_low) * (value - c_low) + i_low)
     return 500

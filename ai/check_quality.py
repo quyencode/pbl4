@@ -15,8 +15,6 @@ else:
     print(missing_rate)
     
     print("\n=== 3. KIỂM TRA OUTLIER (PHÂN BIỆT THẬT & MÔ PHỎNG) ===")
-    # Nhóm số đo thật: temperature, humidity, pm25, pm10
-    # Nhóm mô phỏng: co2
     columns_to_check = ['temperature', 'humidity', 'pm25', 'pm10', 'co2']
     for col in columns_to_check:
         if col in df.columns:

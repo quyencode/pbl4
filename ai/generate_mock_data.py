@@ -11,7 +11,7 @@ import math
 import random
 from datetime import datetime, timedelta
 
-random.seed(42)  # để kết quả tái lập được, ai chạy lại cũng ra cùng dữ liệu
+random.seed(42)
 
 N_DAYS = 30
 START = datetime(2026, 8, 24, 0, 0, 0)
@@ -53,18 +53,16 @@ def humidity_at(hour_of_day: float) -> float:
 def main():
     rows = []
     for day in range(N_DAYS):
-        # mỗi vài ngày có 1-2 ngày ô nhiễm hơn hẳn (mô phỏng thời tiết đứng gió, nghịch nhiệt)
         day_factor = 12 if day % 7 in (2, 3) else random.uniform(-3, 3)
 
         for hour in range(24):
             ts = START + timedelta(days=day, hours=hour)
             pm25 = round(pm25_at(hour, day_factor), 1)
-            pm10 = round(pm25 * random.uniform(1.4, 1.7), 1)  # PM10 luôn > PM2.5, tỉ lệ thực tế thường gặp
+            pm10 = round(pm25 * random.uniform(1.4, 1.7), 1)
             co2 = co2_at(hour)
             temp = temp_at(hour, day_factor)
             hum = humidity_at(hour)
 
-            # ~1.5% khả năng thiếu 1 giá trị ngẫu nhiên, mô phỏng lỗi đọc cảm biến thật
             if random.random() < 0.015:
                 pm25 = ""
             if random.random() < 0.01:

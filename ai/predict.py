@@ -24,17 +24,14 @@ AI_DIR = os.path.dirname(os.path.abspath(__file__))
 
 BACKEND_API_BASE_URL = os.getenv("BACKEND_API_BASE_URL", "http://localhost:8000")
 FORECAST_HORIZON_HOURS = int(os.getenv("FORECAST_HORIZON_HOURS", 24))
-# Trỏ đúng đường dẫn mô hình đa biến (model/lstm_model.keras hoặc ai/model/lstm_model.keras)
 MODEL_PATH = os.getenv("MODEL_PATH", os.path.join(AI_DIR, "..", "model", "lstm_model.keras"))
 SCALER_PATH = os.getenv("SCALER_PATH", os.path.join(AI_DIR, "model", "scaler.pkl"))
 TRAINING_DATA_PATH = os.getenv("TRAINING_DATA_PATH", os.path.join(AI_DIR, "data", "node-01.csv"))
 
-# Danh sách 5 đặc trưng đầu vào tương ứng với mô hình đa biến
-# Phải đúng thứ tự cột lúc train (preprocess.FEATURE_COLUMNS) vì scaler.pkl được fit theo thứ tự này
 FEATURE_COLS = FEATURE_COLUMNS
 TARGET_COL = "pm25"
-WINDOW_SIZE = 24  # Số giờ lịch sử mô hình cần (24 bước thời gian)
-FETCH_LIMIT = int(os.getenv("PREDICT_FETCH_LIMIT", 5000))  # 30 giây/bản ghi: 5000 ≈ 42 giờ, đủ cửa sổ 24 giờ
+WINDOW_SIZE = 24
+FETCH_LIMIT = int(os.getenv("PREDICT_FETCH_LIMIT", 5000))
 
 
 def load_model():
@@ -44,13 +41,11 @@ def load_model():
 def load_scaler(recent_values: np.ndarray) -> MinMaxScaler:
     """Nạp đúng scaler đã được lưu lúc train (scaler.pkl) bằng joblib, tuyệt đối không fit lại nếu có sẵn."""
     if os.path.exists(SCALER_PATH):
-        # Sử dụng joblib.load thay vì pickle để khớp với lúc train_model.py lưu file
         scaler = joblib.load(SCALER_PATH)
         return scaler
 
     if os.path.exists(TRAINING_DATA_PATH):
         df_train = resample_hourly(clean_data(pd.read_csv(TRAINING_DATA_PATH)))
-        # Đảm bảo đủ các cột đặc trưng
         available_cols = [c for c in FEATURE_COLS if c in df_train.columns]
         scaler = MinMaxScaler(feature_range=(0, 1))
         scaler.fit(df_train[available_cols].values)
@@ -68,7 +63,6 @@ def run_once(device_id: str):
     df = clean_data(df)
     df = resample_hourly(df)
     
-    # Kiểm tra xem đủ 5 đặc trưng chưa, nếu thiếu cột nào có thể điền tạm bằng 0 hoặc xử lý phù hợp
     for col in FEATURE_COLS:
         if col not in df.columns:
             df[col] = 0.0
@@ -80,34 +74,27 @@ def run_once(device_id: str):
         )
         return
 
-    # Lấy 24 dòng gần nhất của 5 đặc trưng
     recent_data = df[FEATURE_COLS].values[-WINDOW_SIZE:].astype("float64")
     
     scaler = load_scaler(recent_data)
-    scaled_window = scaler.transform(recent_data) # Chuẩn hóa 2D: (24, 5)
+    scaled_window = scaler.transform(recent_data)
 
     model = load_model()
     
-    # Reshape thành đầu vào mô hình: (batch_size=1, timesteps=24, features=5)
     X_input = scaled_window.reshape(1, WINDOW_SIZE, len(FEATURE_COLS))
     
-    # Mô hình dự báo thẳng ra 24 giờ tiếp theo (Multi-output hoặc Dense layer trực tiếp)
     y_pred_scaled = model.predict(X_input, verbose=0)
     
-    # Đảm bảo shape đầu ra là (24,) hoặc (1, 24) cho riêng cột PM2.5 hoặc nhiều cột
     y_pred_scaled = y_pred_scaled.reshape(-1)
     
-    # Nếu scaler được fit trên 5 cột, cần tạo dummy array để inverse_transform chính xác cột pm25
     target_idx = FEATURE_COLS.index(TARGET_COL)
     if scaler.n_features_in_ == len(FEATURE_COLS):
         dummy = np.zeros((len(y_pred_scaled), len(FEATURE_COLS)))
         dummy[:, target_idx] = y_pred_scaled
         y_pred = scaler.inverse_transform(dummy)[:, target_idx]
     else:
-        # Trường hợp scaler đơn biến cũ
         y_pred = y_pred_scaled
 
-    # Nồng độ bụi không thể âm
     y_pred = np.clip(y_pred, 0, None)
 
     now = datetime.now(timezone.utc).replace(minute=0, second=0, microsecond=0)

@@ -5,8 +5,6 @@ export async function getLatestReadingForDevice(deviceId) {
   if (!res.ok) throw new Error("Không lấy được dữ liệu mới nhất");
   const data = await res.json();
   const items = data.items || [];
-  // /api/readings/latest trả về bản ghi mới nhất của MỌI node (xem mqtt_data_contract.md)
-  // -> Dashboard chỉ hiển thị 1 node nên phải tự lọc đúng device_id ở đây.
   return items.find((item) => item.device_id === deviceId) || null;
 }
 
@@ -20,7 +18,7 @@ export async function getReadingsHistory(deviceId, limit = 168) {
 export async function getLatestForecast(deviceId) {
   const params = new URLSearchParams({ device_id: deviceId });
   const res = await fetch(`${API_BASE_URL}/api/forecasts/latest?${params}`);
-  if (!res.ok) return null; // có thể chưa có dự báo nào
+  if (!res.ok) return null;
   return res.json();
 }
 
@@ -31,7 +29,6 @@ export function connectLiveSocket(onMessage) {
   return socket;
 }
 
-// Lấy số đo từ một thời điểm trở đi (dùng cho biểu đồ 24 giờ qua + dự báo)
 export async function getReadingsSince(deviceId, fromDate, limit = 5000) {
   const params = new URLSearchParams({ device_id: deviceId, from: fromDate.toISOString(), limit });
   const res = await fetch(`${API_BASE_URL}/api/readings?${params}`);
@@ -41,7 +38,6 @@ export async function getReadingsSince(deviceId, fromDate, limit = 5000) {
 
 // ---------- Cảnh báo (định dạng xem iot/mqtt_data_contract.md mục 2.7, 2.8) ----------
 
-// Trả null nếu Backend chưa có API này (404) để Dashboard tự phát hiện vượt ngưỡng thay thế
 export async function getAlerts(deviceId, limit = 20) {
   const params = new URLSearchParams({ device_id: deviceId, limit });
   const res = await fetch(`${API_BASE_URL}/api/alerts?${params}`);

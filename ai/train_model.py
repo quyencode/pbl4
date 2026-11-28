@@ -23,7 +23,7 @@ def build_lstm_model(window_size: int, n_features: int, horizon: int) -> tf.kera
         layers.LSTM(64, return_sequences=True),
         layers.LSTM(32),
         layers.Dense(32, activation="relu"),
-        layers.Dense(horizon),  # dự báo `horizon` bước liên tiếp
+        layers.Dense(horizon),
     ])
     model.compile(optimizer="adam", loss="mse", metrics=["mae"])
     return model
@@ -89,7 +89,6 @@ def main(data_path: str, window_size: int, horizon: int, epochs: int, model_type
     y_pred_scaled = model.predict(splits["X_test"])
     y_baseline_scaled = persistence_baseline(splits["X_test"], horizon, target_idx)
 
-    # Giải chuẩn hoá về đơn vị thật (µg/m³) trước khi tính chỉ số đánh giá
     y_test_real = inverse_target(scaler, splits["y_test"], target_idx, n_features)
     y_pred_real = inverse_target(scaler, y_pred_scaled, target_idx, n_features)
     y_baseline_real = inverse_target(scaler, y_baseline_scaled, target_idx, n_features)
@@ -101,7 +100,6 @@ def main(data_path: str, window_size: int, horizon: int, epochs: int, model_type
     print(f"{model_type}:  ", metrics_model)
     print("Baseline (Persistence):", metrics_baseline)
 
-    # Lưu model và scaler vào đúng thư mục model/ và ai/model/ để predict.py nhận diện
     os.makedirs("model", exist_ok=True)
     os.makedirs("ai/model", exist_ok=True)
 

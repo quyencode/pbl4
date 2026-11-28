@@ -25,9 +25,9 @@ import pandas as pd  # noqa: E402
 
 AI_DIR = os.path.dirname(os.path.abspath(__file__))
 TZ = "Asia/Ho_Chi_Minh"
-CO2_TRAIN_MIN, CO2_TRAIN_MAX = 441, 609   # miền CO2 của ai/data/mock_readings.csv (MODEL_CARD mục 8)
-WARMUP = pd.Timedelta("5min")              # bỏ 5 phút đầu khi cảm biến CO2 còn làm nóng
-SEND_S = 30                                # chu kỳ gửi của node (giây)
+CO2_TRAIN_MIN, CO2_TRAIN_MAX = 441, 609
+WARMUP = pd.Timedelta("5min")
+SEND_S = 30
 
 
 def load_readings(path):
@@ -38,7 +38,6 @@ def load_readings(path):
 
 def load_forecasts(path):
     f = pd.read_csv(path, encoding="utf-8-sig")
-    # PostgreSQL lưu giờ UTC không kèm múi giờ
     f["g"] = pd.to_datetime(f["generated_at"]).dt.tz_localize("UTC")
     f["T"] = pd.to_datetime(f["timestamp"]).dt.tz_localize("UTC")
     f["h"] = ((f["T"] - f["g"].dt.floor("h")) / pd.Timedelta("1h")).astype(int)
@@ -86,12 +85,11 @@ def co2_domain(d):
 
 def forecast_errors(d, f):
     hourly = d.set_index("t")["pm25"].resample("1h").mean()
-    last_full = d["t"].max().floor("h")              # giờ cuối chưa đủ 60 phút -> bỏ
+    last_full = d["t"].max().floor("h")
     hourly = hourly[hourly.index < last_full]
     f = f[f["T"].isin(hourly.index)].copy()
     f["actual"] = f["T"].map(hourly)
     s = d.set_index("t")["pm25"]
-    # baseline persistence: PM2.5 trung bình 60 phút trước lúc chạy dự báo, giữ nguyên cho mọi giờ tới
     pers = {g: s.loc[g - pd.Timedelta("60min"):g].mean() for g in f["g"].unique()}
     f["persistence"] = f["g"].map(pers)
     f["err_lstm"] = f["pm25"] - f["actual"]

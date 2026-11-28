@@ -11,25 +11,22 @@ import { unlockAlertSound, playAlertSound } from "./alertSound.js";
 import "./App.css";
 
 const DEFAULT_DEVICE_ID = "node-01";
-const MAX_HISTORY_POINTS = 168; // khớp mặc định limit của getReadingsHistory
+const MAX_HISTORY_POINTS = 168;
 const HOUR_MS = 60 * 60 * 1000;
-const FORECAST_REFRESH_MS = 5 * 60 * 1000; // tự lấy lại dự báo mới mỗi 5 phút
-const FORECAST_STALE_MS = 2 * HOUR_MS;     // dự báo cũ hơn 2 giờ thì báo "đã cũ"
-const SOUND_COOLDOWN_MS = 10 * 1000;       // không kêu dồn dập khi nhiều cảnh báo đến cùng lúc
-const ALARM_REPEAT_MS = 15 * 1000;         // còn vượt ngưỡng thì kêu lại mỗi 15 giây cho tới khi hết hoặc bấm "Tắt tiếng"
+const FORECAST_REFRESH_MS = 5 * 60 * 1000;
+const FORECAST_STALE_MS = 2 * HOUR_MS;
+const SOUND_COOLDOWN_MS = 10 * 1000;
+const ALARM_REPEAT_MS = 15 * 1000;
 const DEFAULT_ALERT_CONFIG = { pm25_threshold: 55, aqi_threshold: 100 };
 
 const METRIC_LABEL = { pm25: "PM2.5", aqi: "AQI" };
 const METRIC_UNIT = { pm25: " µg/m³", aqi: "" };
 
-// Làm tròn số liệu hiển thị, giữ "—" khi chưa có dữ liệu
 function formatNumber(value, digits = 1) {
   if (value === null || value === undefined || Number.isNaN(Number(value))) return "—";
   return Number(value).toFixed(digits);
 }
 
-// PostgreSQL lưu giờ dự báo dạng "không múi giờ" (thực chất là giờ UTC), ví dụ "2026-10-29T14:14:00".
-// Trình duyệt sẽ hiểu nhầm thành giờ Việt Nam (lệch 7 tiếng) -> chuỗi nào thiếu múi giờ thì coi là UTC.
 function toTime(value) {
   if (value === null || value === undefined) return NaN;
   if (typeof value === "string" && !/(z|[+-]\d{2}:?\d{2})$/i.test(value.trim())) {
@@ -51,7 +48,6 @@ function normalizeForecast(f) {
   };
 }
 
-// Gộp số đo thô (30 giây/lần) thành trung bình theo giờ để vẽ cạnh dự báo (1 điểm/giờ)
 function hourlyAverage(readings) {
   const buckets = new Map();
   for (const r of readings) {
@@ -69,20 +65,17 @@ function hourlyAverage(readings) {
     .map(([t, b]) => ({ t, pm25: Math.round((b.sum / b.n) * 10) / 10 }));
 }
 
-// Ghép PM2.5 thực tế 24 giờ qua và dự báo 24 giờ tới vào cùng một trục thời gian
 function buildCombinedSeries(hourly, forecast) {
   const points = hourly.map((p) => ({ t: p.t, actual: p.pm25 }));
   const predicted = (forecast?.predictions || [])
     .map((p) => ({ t: new Date(p.timestamp).getTime(), forecast: p.pm25 }))
     .filter((p) => !Number.isNaN(p.t) && p.forecast !== null && p.forecast !== undefined);
-  // Nối liền 2 đường: điểm thực tế cuối cùng cũng là điểm đầu của đường dự báo
   if (points.length && predicted.length && predicted[0].t > points[points.length - 1].t) {
     points[points.length - 1].forecast = points[points.length - 1].actual;
   }
   return [...points, ...predicted].sort((a, b) => a.t - b.t);
 }
 
-// Các chỉ số đang vượt ngưỡng ở bản ghi hiện tại
 function exceededMetrics(reading, config) {
   if (!reading) return [];
   const out = [];
@@ -108,13 +101,13 @@ export default function App() {
   const [configDraft, setConfigDraft] = useState(DEFAULT_ALERT_CONFIG);
   const [configStatus, setConfigStatus] = useState("");
   const [alerts, setAlerts] = useState([]);
-  const [backendAlerts, setBackendAlerts] = useState(null); // null: chưa biết, false: Backend chưa có /api/alerts
+  const [backendAlerts, setBackendAlerts] = useState(null);
   const [soundOn, setSoundOn] = useState(false);
   const [testAlert, setTestAlert] = useState(null);
   const soundOnRef = useRef(false);
   const lastSoundAtRef = useRef(0);
   const wasExceededRef = useRef(false);
-  const [silenced, setSilenced] = useState(false);   // đã bấm "Tắt tiếng" cho đợt ô nhiễm hiện tại
+  const [silenced, setSilenced] = useState(false);
   const silencedRef = useRef(false);
 
   function notifySound() {
@@ -144,7 +137,6 @@ export default function App() {
         if (latestResult.value) {
           setLatest(latestResult.value);
         } else {
-          // API thật đã trả lời (không lỗi) nhưng chưa có bản ghi nào cho node này
           setNoRealDataYet(true);
         }
       } else {
@@ -182,7 +174,6 @@ export default function App() {
         setForecast(normalizeForecast(f));
         setForecastIsMock(false);
       } catch {
-        // Backend chưa chạy -> dùng dự báo mẫu để vẫn xem được biểu đồ
         if (cancelled) return;
         setForecast(MOCK_FORECAST);
         setForecastIsMock(true);
@@ -206,7 +197,7 @@ export default function App() {
       .then((items) => {
         if (cancelled) return;
         if (items === null) {
-          setBackendAlerts(false); // Backend chưa có API -> Dashboard tự phát hiện vượt ngưỡng
+          setBackendAlerts(false);
         } else {
           setBackendAlerts(true);
           setAlerts(items);
@@ -214,8 +205,6 @@ export default function App() {
       })
       .catch(() => !cancelled && setBackendAlerts(false));
 
-    // Realtime: message có "type": "alert" là cảnh báo, không có "type" là số đo mới
-    // (xem iot/mqtt_data_contract.md mục 2.6, 2.7) - chỉ xử lý đúng node đang xem.
     const socket = connectLiveSocket((data) => {
       if (data.device_id !== DEFAULT_DEVICE_ID) return;
       if (data.type === "alert") {
@@ -232,7 +221,6 @@ export default function App() {
       setRecent24h((prev) => [...prev.filter((r) => toTime(r.timestamp) >= cutoff), data]);
     });
     socket.onerror = () => {
-      // Backend/WS chưa chạy -> bỏ qua, không phải lỗi hiển thị
     };
 
     return () => {
@@ -242,8 +230,6 @@ export default function App() {
     };
   }, []);
 
-  // Phát hiện vượt ngưỡng ngay trên Dashboard (để banner hiện tức thì).
-  // Nếu Backend chưa có /api/alerts thì Dashboard tự ghi vào danh sách cảnh báo.
   const exceeded = exceededMetrics(usingMock ? null : latest, alertConfig);
   useEffect(() => {
     const isExceeded = exceeded.length > 0;
@@ -256,14 +242,13 @@ export default function App() {
       }
       notifySound();
     }
-    if (!isExceeded && silencedRef.current) {   // không khí đã ổn: lần vượt ngưỡng sau lại kêu bình thường
+    if (!isExceeded && silencedRef.current) {
       silencedRef.current = false;
       setSilenced(false);
     }
     wasExceededRef.current = isExceeded;
   }, [latest, alertConfig, backendAlerts]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Còn vượt ngưỡng thì kêu lại định kỳ, cho tới khi chất lượng không khí ổn hoặc người dùng bấm "Tắt tiếng"
   useEffect(() => {
     const timer = setInterval(() => {
       if (wasExceededRef.current && soundOnRef.current && !silencedRef.current) {
@@ -288,7 +273,7 @@ export default function App() {
     if (unlockAlertSound()) {
       setSoundOn(true);
       soundOnRef.current = true;
-      playAlertSound(); // kêu thử 1 lần để biết loa đang bật
+      playAlertSound();
     }
   }
 
@@ -316,7 +301,7 @@ export default function App() {
       setAlertConfig(next);
       setConfigStatus("Đã lưu ngưỡng mới.");
     } catch {
-      setAlertConfig(next); // vẫn áp dụng trên Dashboard để thử, báo rõ là chưa lưu được
+      setAlertConfig(next);
       setConfigStatus("Chưa lưu được lên Backend (đang áp dụng tạm trên trang này).");
     }
   }
@@ -551,7 +536,6 @@ export default function App() {
   );
 }
 
-// Mức AQI theo thang US EPA (khớp backend/app/aqi.py), nhãn và khuyến nghị tiếng Việt
 const AQI_LEVELS = [
   { max: 50, label: "Tốt", bg: "#dcfce7", fg: "#166534", advice: "Không khí trong lành, thoải mái hoạt động ngoài trời." },
   { max: 100, label: "Trung bình", bg: "#fef08a", fg: "#713f12", advice: "Chấp nhận được. Người nhạy cảm nên hạn chế ở ngoài trời lâu." },
@@ -601,14 +585,12 @@ function MetricCard({ icon, label, value, unit, note, tone }) {
   );
 }
 
-// Nhãn trục thời gian dạng "16:00"
 function formatHour(value) {
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return "";
   return date.toLocaleTimeString("vi-VN", { hour: "2-digit", minute: "2-digit" });
 }
 
-// Hiển thị thời điểm trong tooltip biểu đồ theo giờ Việt Nam, ví dụ "16:45 14/10"
 function formatTime(value) {
   if (!value) return "";
   const date = new Date(value);

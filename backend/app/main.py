@@ -37,7 +37,6 @@ from app.mqtt_subscriber import (
 from app.aqi import pm25_to_aqi
 from app import postgres_db
 
-# Hiện log INFO của app (vd "Stored sensor reading for node-01", "Connected to MQTT broker") trong cửa sổ uvicorn
 logging.basicConfig(level=logging.INFO, format="%(levelname)s:     %(name)s - %(message)s")
 logger = logging.getLogger(__name__)
 _influx_client = InfluxDBClient(url=INFLUXDB_URL, token=INFLUXDB_TOKEN, org=INFLUXDB_ORG)
@@ -45,28 +44,22 @@ _mqtt_client = None
 
 app = FastAPI(title="PBL4 Air Quality API", version="0.1.0")
 
-# Cho phép Frontend (chạy port khác, ví dụ Vite 5173) gọi API khi dev
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],  # TODO: giới hạn lại domain thật khi deploy
+    allow_origins=["*"],
     allow_methods=["*"],
     allow_headers=["*"],
 )
 
-# Danh sách kết nối WebSocket đang mở, để đẩy dữ liệu realtime
 active_connections: List[WebSocket] = []
-
-# Dự báo và cấu hình cảnh báo được lưu thật trong PostgreSQL - xem app/postgres_db.py
 
 
 @app.on_event("startup")
 async def on_startup():
-    # Bật MQTT subscriber chạy nền cùng lúc với API
     global _mqtt_client
     loop = asyncio.get_running_loop()
 
     def forward_to_websocket(data: dict) -> None:
-        # Được gọi từ thread paho-mqtt -> chuyển sang event loop của FastAPI
         try:
             reading = _reading_from_payload(data)
         except Exception:
@@ -208,7 +201,6 @@ def get_latest_forecast(device_id: str):
 def get_alert_config(device_id: str):
     config = postgres_db.get_alert_config(device_id)
     if not config:
-        # Node chưa từng cấu hình ngưỡng -> trả về mặc định (chưa lưu vào DB)
         return AlertConfig(device_id=device_id)
     return AlertConfig(**config)
 
@@ -245,7 +237,7 @@ async def websocket_live(websocket: WebSocket):
     active_connections.append(websocket)
     try:
         while True:
-            await websocket.receive_text()  # giữ kết nối; client không cần gửi gì
+            await websocket.receive_text()
     except WebSocketDisconnect:
         pass
     finally:
@@ -255,7 +247,6 @@ async def websocket_live(websocket: WebSocket):
 
 async def broadcast_reading(reading: SensorReading):
     """Gửi 1 bản ghi mới tới mọi Dashboard đang mở /ws/live."""
-    # mode="json" để datetime thành chuỗi ISO-8601 (send_json không tự đổi được)
     await broadcast_message(reading.model_dump(mode="json"))
 
 
