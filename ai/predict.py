@@ -3,7 +3,7 @@ Service suy luận: lấy dữ liệu gần nhất (5 đặc trưng), chạy mô
 và gửi kết quả dự báo về Backend qua POST /api/forecasts.
 
 Chạy thủ công (từ thư mục gốc repo): py -3.12 ai\\predict.py --device_id node-01
-Chạy định kỳ: dùng cron / Task Scheduler gọi run_once() mỗi giờ.
+Chạy định kỳ: Windows Task Scheduler gọi 15 phút/lần (đăng ký bằng scripts/install_predict_task.ps1).
 """
 import argparse
 import os

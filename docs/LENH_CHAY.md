@@ -303,7 +303,7 @@ powercfg /change hibernate-timeout-ac 0
 3. Trong lúc chạy **vẫn dùng máy làm việc khác được**, chỉ **không**: tắt máy/khởi động lại/Sleep, đóng cửa sổ Backend
    hoặc Docker Desktop, cắm dây mạng hay đổi Wi-Fi, rút sạc lâu, chạy `docker compose down`.
 4. Node có **buffer 50 bản ghi (~25 phút)**: gián đoạn ngắn hơn thế thì không mất dữ liệu, node tự gửi bù.
-5. Ban đêm 22h–6h còi node tự im, chỉ bật đèn.
+5. Còi node kêu theo mức AQI tới khi bấm nút tắt còi; còi kêu lại khi mức xấu thêm hoặc khi không khí về xanh rồi xấu lại (không có giờ im lặng ban đêm).
 
 ---
 

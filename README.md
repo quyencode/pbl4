@@ -1253,7 +1253,7 @@ Hiển thị trên Dashboard
 
 # 9.1. 📡 ĐẠT – TUẦN 6
 
-## Task A6.1 – Cảnh báo tại chỗ: đèn + còi + nút tắt tiếng
+## Task A6.1 – Cảnh báo tại chỗ: đèn + còi + nút tắt còi
 
 ### File
 
@@ -1267,7 +1267,7 @@ iot/esp32_sensor_node/HUONG_DAN_CANH_BAO_VA_DONG_HOP.md
 
 - 3 LED 5 mm (xanh, vàng, đỏ) + 3 điện trở 220 Ω
 - Còi chủ động (active buzzer) 5V + transistor NPN S8050/2N2222 + điện trở 1 kΩ
-- 1 nút nhấn (tắt tiếng)
+- 1 nút nhấn (tắt còi)
 
 ### Việc cần làm
 
@@ -1302,7 +1302,7 @@ iot/esp32_sensor_node/HUONG_DAN_CANH_BAO_VA_DONG_HOP.md
 
 - [x] Mua hộp nhựa điện tử khoảng 150 × 100 × 70 mm, board đục lỗ hoặc breadboard mini, dây ngắn *(dùng hộp carton tự khoét lỗ)*
 - [x] Bố trí theo hình `bo_tri_hop_node.png`:
-  - Nắp: ô khoét LCD, 3 đèn, còi, nút tắt tiếng, nhãn "PBL4 · Node 01"
+  - Nắp: ô khoét LCD, 3 đèn, còi, nút tắt còi, nhãn "PBL4 · Node 01"
   - Thành hộp: khoét lưới lỗ **đúng cửa hút và cửa xả của PMS5003**, cảm biến áp sát vào
   - DHT11 cạnh lỗ thoáng, **xa ESP32** (tránh nhiệt); cổng USB đưa ra ngoài
 - [ ] Bỏ breadboard lớn, hàn/cắm gọn, bó dây bằng dây rút, cố định linh kiện
@@ -1387,7 +1387,7 @@ run_once()
 
 ### Việc cần làm
 
-- [x] Thiết lập chạy `predict.py` mỗi giờ (cron job hoặc chạy tay nhiều lần trong ngày để test)
+- [x] Thiết lập chạy `predict.py` mỗi giờ (cron job hoặc chạy tay nhiều lần trong ngày để test) *(sau đổi thành 15 phút/lần bằng `scripts/install_predict_task.ps1`)*
 - [ ] Theo dõi 24h xem có lỗi phát sinh không
 
 ### Kiểm tra
@@ -1433,7 +1433,7 @@ frontend/src/App.jsx
 # 9.5. ✅ CHECKPOINT CUỐI TUẦN 6
 
 ## Đạt
-- [ ] Node có cảnh báo tại chỗ: 3 đèn + còi + nút tắt tiếng, có video demo
+- [ ] Node có cảnh báo tại chỗ: 3 đèn + còi + nút tắt còi, có video demo
 - [ ] Node đã đóng hộp gọn, chạy độc lập ≥ 12 giờ, có ảnh minh chứng
 
 ## Bình
@@ -2055,7 +2055,7 @@ week10-done / release-candidate
 
 | Test | Người | Pass condition |
 |---|---|---|
-| Cảnh báo tại chỗ | Đạt | Thử bằng khói: đèn đổi màu + còi kêu đúng ngưỡng; nút tắt tiếng hoạt động |
+| Cảnh báo tại chỗ | Đạt | Thử bằng khói: đèn đổi màu + còi kêu đúng ngưỡng; nút tắt còi hoạt động |
 | Đóng hộp + chạy độc lập | Đạt | ≥ 12 giờ, số đo PM2.5 và nhiệt độ không lệch bất thường |
 | Forecast → DB | Bình | Số điểm khớp horizon_hours |
 | predict.py | Lợi | Dùng mô hình 5 đặc trưng + scaler.pkl, chạy 24 lần không crash |

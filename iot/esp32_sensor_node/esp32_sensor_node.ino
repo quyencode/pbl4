@@ -519,7 +519,7 @@ void loop() {
   pollPMS();   // luôn đọc PMS5003 đầu tiên, liên tục
   pollCO2();   // gom khung dữ liệu CO2
 
-  alarmLoop(); // đèn, còi, nút tắt tiếng - chạy cả khi mất mạng
+  alarmLoop(); // đèn, còi, nút tắt còi - chạy cả khi mất mạng
 
   unsigned long now = millis();
 
